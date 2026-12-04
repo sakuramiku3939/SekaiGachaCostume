@@ -383,6 +383,69 @@
     .card-pick-sub {
       font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
+
+    /* 跨角色发型移植面板与 360° 动态检视浮动栏 */
+    .hs-card { border-color: rgba(57, 197, 187, 0.35); background: rgba(57, 197, 187, 0.04); }
+    .hs-preset-row { display: flex; flex-wrap: wrap; gap: 5px; }
+    .hs-preset-chip {
+      padding: 4px 8px; border-radius: 7px; font-size: 11px; font-weight: 600;
+      background: #141b29; color: #c7d6ee; border: 1px solid #2b3850; cursor: pointer;
+    }
+    .hs-preset-chip:hover { border-color: var(--accent); color: var(--accent); background: #162632; }
+    .hs-preset-chip.active { border-color: var(--accent); color: #091514; background: var(--accent); }
+    .hs-body { display: none; flex-direction: column; gap: 8px; }
+    .hs-body.open { display: flex; }
+    .hs-metrics {
+      display: none; flex-direction: column; gap: 5px;
+      padding: 7px 9px; border-radius: 8px; background: #0e1420; border: 1px solid #243046;
+      font-size: 11px; color: #b9c8df;
+    }
+    .hs-metrics.show { display: flex; }
+    .swatch-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .swatch-dot {
+      width: 13px; height: 13px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.3);
+      display: inline-block; vertical-align: middle;
+    }
+    .tweak-details {
+      border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; background: #101622;
+    }
+    .tweak-details summary {
+      cursor: pointer; font-size: 11.5px; font-weight: 600; color: #a9bbd6; user-select: none;
+    }
+    .tweak-grid { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+    .tweak-row { display: grid; grid-template-columns: 76px 1fr 44px; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+    .tweak-row input[type="range"] { width: 100%; accent-color: var(--accent); margin: 0; }
+    .tweak-val { text-align: right; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); font-size: 11px; }
+    button.studio-btn {
+      background: linear-gradient(135deg, #2d7ff9, #39c5bb); color: #06131a; font-weight: 700;
+    }
+    button.studio-btn:hover:not(:disabled) { filter: brightness(1.08); }
+    .studio-hud {
+      position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%);
+      z-index: 18; display: none; flex-direction: column; align-items: center; gap: 6px;
+      max-width: calc(100% - 24px); pointer-events: none;
+    }
+    .studio-hud.show { display: flex; }
+    .studio-bar {
+      pointer-events: auto; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 5px;
+      padding: 6px 10px; border-radius: 12px;
+      background: rgba(14, 18, 28, 0.86); border: 1px solid rgba(57, 197, 187, 0.42);
+      backdrop-filter: blur(8px); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+    }
+    .studio-cam-btn {
+      padding: 4px 9px; border-radius: 7px; font-size: 11.5px; font-weight: 600;
+      background: rgba(255, 255, 255, 0.08); color: #dce7f8; border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    .studio-cam-btn:hover { background: rgba(57, 197, 187, 0.22); border-color: rgba(57, 197, 187, 0.55); color: #fff; }
+    .studio-cam-btn.active { background: var(--accent); color: #081515; border-color: var(--accent); }
+    .studio-sep { width: 1px; height: 18px; background: rgba(255, 255, 255, 0.18); margin: 0 2px; }
+    .studio-hint {
+      position: absolute; top: 14px; right: 14px; z-index: 18; display: none;
+      padding: 5px 10px; border-radius: 999px; font-size: 11px; color: #d3e1f6;
+      background: rgba(14, 18, 28, 0.78); border: 1px solid rgba(255, 255, 255, 0.16);
+      backdrop-filter: blur(6px); pointer-events: none;
+    }
+    .studio-hint.show { display: block; }
   </style>
 </head>
 <body>
@@ -465,8 +528,63 @@
         <div class="pill-row" id="bundlePills"></div>
       </div>
 
+      <div class="card hs-card">
+        <h2>2. 跨角色发型移植（A 发型 → B 角色 + 自动染为 B 发色）</h2>
+        <label class="checkbox">
+          <input id="enableHairSwap" type="checkbox" />
+          启用跨角色发型移植（保留原版 SpringBone 物理）
+        </label>
+        <div class="hs-preset-row" id="hairSwapPresets"></div>
+        <div class="hs-body" id="hairSwapBody">
+          <div class="row">
+            <label>供体角色（借用其发型 A）
+              <select id="donorCharSelect"></select>
+            </label>
+          </div>
+          <label>供体发型款式
+            <select id="donorHairSelect"></select>
+          </label>
+          <div class="row">
+            <label>额头刘海投影
+              <select id="hsForeheadMode">
+                <option value="rebake" selected>清理旧影 + 重烘焙新刘海（推荐）</option>
+                <option value="clean">仅清理旧额头阴影</option>
+                <option value="raw">保留目标原面部贴图</option>
+              </select>
+            </label>
+          </div>
+          <label class="checkbox">
+            <input id="hsDyeEnabled" type="checkbox" checked />
+            自动将供体发型染为目标角色 B 的发色（OKLab 渐变/单色）
+          </label>
+          <label class="checkbox">
+            <input id="hsStripAcc" type="checkbox" checked />
+            去除供体发型内置发饰（Acc）并清理接触压痕
+          </label>
+          <div class="hs-metrics" id="hsMetricsBox"></div>
+          <details class="tweak-details">
+            <summary>🎛 实时 3D 贴合微调（免重载 · 60fps 生效）</summary>
+            <div class="tweak-grid">
+              <div class="tweak-row"><span>贴合强度</span><input id="twFitBlend" type="range" min="0" max="1.3" step="0.02" value="1" /><span class="tweak-val" id="twFitBlendVal">1.00</span></div>
+              <div class="tweak-row"><span>头宽 X</span><input id="twScaleX" type="range" min="0.85" max="1.20" step="0.01" value="1" /><span class="tweak-val" id="twScaleXVal">1.00</span></div>
+              <div class="tweak-row"><span>头高 Y</span><input id="twScaleY" type="range" min="0.85" max="1.20" step="0.01" value="1" /><span class="tweak-val" id="twScaleYVal">1.00</span></div>
+              <div class="tweak-row"><span>头深 Z</span><input id="twScaleZ" type="range" min="0.85" max="1.20" step="0.01" value="1" /><span class="tweak-val" id="twScaleZVal">1.00</span></div>
+              <div class="tweak-row"><span>上下 Y(mm)</span><input id="twOffsetY" type="range" min="-20" max="20" step="0.5" value="0" /><span class="tweak-val" id="twOffsetYVal">0.0</span></div>
+              <div class="tweak-row"><span>前后 Z(mm)</span><input id="twOffsetZ" type="range" min="-20" max="20" step="0.5" value="0" /><span class="tweak-val" id="twOffsetZVal">0.0</span></div>
+              <div class="row" style="margin-top:2px;">
+                <button type="button" class="secondary" id="resetTweaksBtn" style="padding:5px 8px;font-size:11.5px;">重置微调</button>
+              </div>
+            </div>
+          </details>
+        </div>
+      </div>
+
       <div class="card">
-        <h2>2. 抽卡演出控制</h2>
+        <h2>3. 360° 动态检视 & 抽卡演出控制</h2>
+        <div class="row">
+          <button type="button" class="studio-btn" id="studioBtn">🌀 360° 动态检视</button>
+          <button class="primary" id="playBtn">▶ 开始抽卡演出</button>
+        </div>
         <div class="row">
           <label>抽卡模式
             <select id="drawPreset">
@@ -496,7 +614,6 @@
           <div class="mini-slot-grid" id="customGachaMiniGrid"></div>
         </div>
         <div class="row">
-          <button class="primary" id="playBtn">▶ 开始抽卡演出</button>
           <button class="secondary" id="skipBtn">跳过</button>
           <button class="secondary" id="muteBtn">静音</button>
         </div>
@@ -534,6 +651,25 @@
         <span id="recOverlayTimer">REC 00:00.0</span>
         <button type="button" class="rec-shot-mini" id="recOverlayShotBtn">📸 截图</button>
         <button type="button" class="rec-stop-mini" id="recOverlayStopBtn">⏹ 结束并保存</button>
+      </div>
+      <div class="studio-hint" id="studioHint">🖱 左键拖拽 360° 旋转 · 右键/Shift 平移 · 滚轮缩放 · 实机呼吸 + SpringBone 物理</div>
+      <div class="studio-hud" id="studioHud">
+        <div class="studio-bar" id="studioCamBar">
+          <button type="button" class="studio-cam-btn active" data-cam="face_front">正脸</button>
+          <button type="button" class="studio-cam-btn" data-cam="face_closeup">刘海特写</button>
+          <button type="button" class="studio-cam-btn" data-cam="face_34_l">左 3/4</button>
+          <button type="button" class="studio-cam-btn" data-cam="face_34_r">右 3/4</button>
+          <button type="button" class="studio-cam-btn" data-cam="side_l">侧面</button>
+          <button type="button" class="studio-cam-btn" data-cam="back">后脑勺</button>
+          <button type="button" class="studio-cam-btn" data-cam="top">头顶</button>
+          <button type="button" class="studio-cam-btn" data-cam="bust">半身</button>
+          <button type="button" class="studio-cam-btn" data-cam="full">全身</button>
+          <span class="studio-sep"></span>
+          <button type="button" class="studio-cam-btn" id="studioPauseBtn">⏸ 暂停</button>
+          <button type="button" class="studio-cam-btn" id="studioTurnBtn">🔄 转盘</button>
+          <button type="button" class="studio-cam-btn" id="studioFxBtn">✨ 特效</button>
+          <button type="button" class="studio-cam-btn" id="studioExitBtn">✕ 退出</button>
+        </div>
       </div>
       <div class="shot-toast" id="shotToast"></div>
       <div class="overlay-msg" id="missingOverlay" style="display:none;">
@@ -701,6 +837,19 @@
         timerId: null,
         preset: "mp4_balanced",
       },
+      hairSwap: {
+        presets: [],
+        activePresetId: "",
+        donorHairs: [],
+        donorHairId: 0,
+      },
+      studio: {
+        active: false,
+        camera: "face_front",
+        paused: false,
+        turntable: false,
+        showEffects: false,
+      },
     };
 
     function thumbUrl(name) {
@@ -729,9 +878,24 @@
     function setBusyButtons(busy, playLabel = "▶ 开始抽卡演出") {
       state.submitting = busy;
       $("playBtn").disabled = busy;
+      $("studioBtn").disabled = busy;
       $("resolveOnlyBtn").disabled = busy;
       $("pickerPlayBtn").disabled = busy;
       $("playBtn").textContent = busy ? playLabel : "▶ 开始抽卡演出";
+    }
+
+    function updateStudioHud() {
+      const show = state.phase === "studio";
+      state.studio.active = show;
+      $("studioHud").classList.toggle("show", show);
+      $("studioHint").classList.toggle("show", show);
+      $("studioPauseBtn").classList.toggle("active", state.studio.paused);
+      $("studioPauseBtn").textContent = state.studio.paused ? "▶ 继续" : "⏸ 暂停";
+      $("studioTurnBtn").classList.toggle("active", state.studio.turntable);
+      $("studioFxBtn").classList.toggle("active", state.studio.showEffects);
+      for (const btn of $("studioCamBar").querySelectorAll("button[data-cam]")) {
+        btn.classList.toggle("active", btn.dataset.cam === state.studio.camera);
+      }
     }
 
     function waitForIdlePhase(timeoutMs = 2500) {
@@ -785,7 +949,10 @@
         $("phaseBadge").textContent = ph;
         if (ph === "ready") {
           state.playerReady = true;
-          if (!state.submitting) setActionStatus("播放器已就绪，选好角色与服装后点击「开始抽卡演出」。", "ok");
+          if (!state.submitting) setActionStatus("播放器已就绪，可点「360° 动态检视」自由观察或「开始抽卡演出」。", "ok");
+        } else if (ph === "studio") {
+          state.playerReady = true;
+          setActionStatus("已进入 360° 动态检视：左键拖拽旋转、滚轮缩放，头发保持原版 SpringBone 实时物理。", "ok");
         } else if (ph === "tap") {
           setActionStatus("已进入抽卡舞台：点击右侧画面中央开始演出。", "ok");
         } else if (ph === "loading") {
@@ -797,6 +964,7 @@
         } else if (ph === "error") {
           setActionStatus(`播放器出错：${ev.data.error || "未知错误"}`, "err");
         }
+        updateStudioHud();
         for (const fn of [...state.phaseWaiters]) fn(ph);
         log(`播放器状态: ${ph} (${ev.data.revealed || 0}/${ev.data.total || 0})${ev.data.error ? " err=" + ev.data.error : ""}`);
       } else if (ev.data.type === "sekai-gacha:error") {
@@ -1250,9 +1418,137 @@
         pill.title = v;
         row.appendChild(pill);
       }
+      if (resolved.hairSwap && resolved.hairSwap.enabled) {
+        const hs = resolved.hairSwap;
+        const dp = document.createElement("span");
+        dp.className = "pill ok";
+        const st = (resolved.prepareStats || {}).donorHair;
+        const kb = st && st.outputBytes ? ` ${(st.outputBytes / 1024).toFixed(0)}KB` : "";
+        dp.textContent = `donorHair: ${hs.donor?.characterName || "A"}${kb}`;
+        dp.title = hs.donor?.faceBundle || "";
+        row.appendChild(dp);
+      }
+    }
+
+    function readHairTweaksFromUi() {
+      return {
+        fitBlend: Number($("twFitBlend").value),
+        scaleX: Number($("twScaleX").value),
+        scaleY: Number($("twScaleY").value),
+        scaleZ: Number($("twScaleZ").value),
+        offsetYMm: Number($("twOffsetY").value),
+        offsetZMm: Number($("twOffsetZ").value),
+      };
+    }
+
+    function syncHairTweakLabels() {
+      $("twFitBlendVal").textContent = Number($("twFitBlend").value).toFixed(2);
+      $("twScaleXVal").textContent = Number($("twScaleX").value).toFixed(2);
+      $("twScaleYVal").textContent = Number($("twScaleY").value).toFixed(2);
+      $("twScaleZVal").textContent = Number($("twScaleZ").value).toFixed(2);
+      $("twOffsetYVal").textContent = Number($("twOffsetY").value).toFixed(1);
+      $("twOffsetZVal").textContent = Number($("twOffsetZ").value).toFixed(1);
+    }
+
+    function pushLiveHairTweaks() {
+      syncHairTweakLabels();
+      if (!state.playerReady || !$("enableHairSwap").checked) return;
+      postToPlayer({ type: "sekai-gacha:hair-tweak", ...readHairTweaksFromUi() });
+    }
+
+    function renderHairSwapMetrics(hs) {
+      const box = $("hsMetricsBox");
+      if (!hs || !hs.enabled) {
+        box.classList.remove("show");
+        box.innerHTML = "";
+        return;
+      }
+      const m = hs.metrics || {};
+      const sw = hs.swatches || {};
+      const donorName = hs.donor?.characterName || "供体";
+      box.innerHTML = `
+        <div class="swatch-row">
+          <span><strong>供体：</strong>${donorName}</span>
+          <span class="pill ok">${sw.modeLabel || "OKLab"}</span>
+          <span class="pill">${hs.cached ? "缓存命中" : `${hs.elapsedMs || 0}ms`}</span>
+        </div>
+        <div class="swatch-row">
+          <span>色板：</span>
+          <span class="swatch-dot" style="background:${sw.sourceHex || "#888"}" title="供体原色 ${sw.sourceHex}"></span>
+          <span>→</span>
+          <span class="swatch-dot" style="background:${sw.targetHex || "#888"}" title="目标发色 ${sw.targetHex}"></span>
+          <span>=</span>
+          <span class="swatch-dot" style="background:${sw.resultHex || "#888"}" title="成品发色 ${sw.resultHex}"></span>
+          <span>${sw.resultHex || ""}</span>
+        </div>
+        <div>头颅穿模：<strong>${m.clipBeforeMaxMm ?? 0} → ${m.clipAfterMaxMm ?? 0} mm</strong> · 头宽比 ${m.widthRatio ?? 1} · 眼位 Δ${m.eyeDeltaMm ?? 0}mm</div>
+      `;
+      box.classList.add("show");
+    }
+
+    async function loadDonorHairs(preferredHairId = 0) {
+      const donorCid = Number($("donorCharSelect").value) || 21;
+      const ch = state.characters.find((c) => c.id === donorCid) || state.characters[0];
+      const unit = ch?.units?.[0]?.unit || "piapro";
+      const res = await fetch(`/api/costumes?characterId=${donorCid}&unit=${encodeURIComponent(unit)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      const hairs = data.parts?.hair || [];
+      const defHair = data.defaultOutfit?.hairCostume3dId || (hairs[0]?.id || 0);
+      state.hairSwap.donorHairs = hairs;
+      const sel = $("donorHairSelect");
+      sel.innerHTML = "";
+      for (const h of hairs) {
+        const opt = document.createElement("option");
+        opt.value = String(h.id);
+        opt.textContent = `${h.name}${h.cardPrefix ? " · " + h.cardPrefix : ""} (#${h.id})`;
+        sel.appendChild(opt);
+      }
+      const chosen = (preferredHairId > 0 && hairs.some((h) => h.id === preferredHairId)) ? preferredHairId : defHair;
+      sel.value = String(chosen);
+      state.hairSwap.donorHairId = Number(sel.value) || 0;
+    }
+
+    function renderHairSwapPresets() {
+      const row = $("hairSwapPresets");
+      row.innerHTML = "";
+      for (const p of state.hairSwap.presets) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "hs-preset-chip" + (state.hairSwap.activePresetId === p.id ? " active" : "");
+        btn.textContent = p.label;
+        btn.title = p.desc || p.label;
+        btn.addEventListener("click", () => applyHairSwapPreset(p));
+        row.appendChild(btn);
+      }
+    }
+
+    async function applyHairSwapPreset(preset) {
+      if (state.submitting) return;
+      state.hairSwap.activePresetId = preset.id;
+      renderHairSwapPresets();
+      $("enableCostume").checked = true;
+      $("enableHairSwap").checked = true;
+      $("hairSwapBody").classList.add("open");
+      $("hsDyeEnabled").checked = preset.dyeEnabled !== false;
+      $("hsStripAcc").checked = preset.stripDonorAcc !== false;
+      $("hsForeheadMode").value = preset.foreheadMode || "rebake";
+
+      $("characterSelect").value = String(preset.targetCharacterId);
+      updateUnitSelect();
+      await loadCostumes(true);
+
+      $("donorCharSelect").value = String(preset.donorCharacterId);
+      await loadDonorHairs(preset.donorHairCostume3dId || 0);
+
+      // 预设直接进入或刷新 360° 动态检视，所见即所得
+      await triggerStudioPreview({ camera: state.studio.active ? undefined : "face_front" });
     }
 
     async function resolveCurrentOutfit(prepare = true) {
+      const hsEnabled = $("enableHairSwap").checked;
+      const donorCid = Number($("donorCharSelect").value) || 21;
+      const donorCh = state.characters.find((c) => c.id === donorCid);
       const payload = {
         characterId: Number($("characterSelect").value),
         unit: $("unitSelect").value,
@@ -1261,7 +1557,19 @@
         headCostume3dId: state.selected.head,
         prepare,
       };
-      log(`解析并按需转包: char=${payload.characterId}/${payload.unit} body=${payload.bodyCostume3dId} hair=${payload.hairCostume3dId} head=${payload.headCostume3dId}`);
+      if (hsEnabled) {
+        payload.hairSwap = {
+          enabled: true,
+          donorCharacterId: donorCid,
+          donorUnit: donorCh?.units?.[0]?.unit || "",
+          donorHairCostume3dId: Number($("donorHairSelect").value) || 0,
+          dyeEnabled: $("hsDyeEnabled").checked,
+          stripDonorAcc: $("hsStripAcc").checked,
+          foreheadMode: $("hsForeheadMode").value || "rebake",
+        };
+      }
+      log(`解析并按需转包: char=${payload.characterId}/${payload.unit} body=${payload.bodyCostume3dId} hair=${payload.hairCostume3dId}` +
+        (hsEnabled ? ` [HairSwap donor=${donorCid}/${payload.hairSwap.donorHairCostume3dId}]` : ""));
       const res = await fetch("/api/resolve", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1270,8 +1578,74 @@
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       renderPills(data);
+      renderHairSwapMetrics(data.hairSwap || null);
       log(`转包就绪: ${data.characterName} (${data.heightMeters}m, faceId=${data.faceId})`);
       return data;
+    }
+
+    function buildCostumeMessage(resolved) {
+      const origin = window.location.origin;
+      const absUrls = {};
+      for (const [k, v] of Object.entries(resolved.bundleUrls || {})) {
+        absUrls[k] = v ? origin + v : "";
+      }
+      return {
+        type: "sekai-gacha:costume",
+        enabled: true,
+        characterId: resolved.characterId,
+        unit: resolved.unit,
+        heightMeters: $("normalizeHeight").checked ? 1.58 : resolved.heightMeters,
+        skinColors: resolved.skinColors,
+        faceId: resolved.faceId,
+        accessoryPart: resolved.accessoryPart,
+        stripExtraCurves: $("stripExtraCurves").checked,
+        stripDonorAcc: $("hsStripAcc").checked,
+        hairTweaks: readHairTweaksFromUi(),
+        bundleUrls: absUrls,
+      };
+    }
+
+    async function triggerStudioPreview(opts = {}) {
+      if (state.submitting) return;
+      setBusyButtons(true, "⏳ 准备 3D 模型…");
+      try {
+        let costumePayload = { type: "sekai-gacha:costume", enabled: false };
+        if ($("enableCostume").checked) {
+          setActionStatus(
+            $("enableHairSwap").checked
+              ? "正在计算 3D 颅骨贴合、OKLab 染发与额头投影重烘焙…"
+              : "正在按需下载并转换 WebGL 服装包…",
+            "busy"
+          );
+          const resolved = await resolveCurrentOutfit(true);
+          costumePayload = buildCostumeMessage(resolved);
+        } else {
+          renderHairSwapMetrics(null);
+        }
+
+        if (state.playerReady && ["loading", "tap", "intro", "reveal"].includes(state.phase)) {
+          postToPlayer({ type: "sekai-gacha:finish" });
+          await waitForIdlePhase(2500);
+        }
+
+        if (opts.camera) state.studio.camera = opts.camera;
+        postToPlayer(costumePayload);
+        postToPlayer({
+          type: "sekai-gacha:studio",
+          active: true,
+          camera: opts.camera || (state.studio.active ? null : state.studio.camera),
+          paused: state.studio.paused,
+          turntable: state.studio.turntable,
+          showEffects: state.studio.showEffects,
+        });
+        log("已进入/刷新 360° 动态检视模式");
+        setActionStatus("已发送 360° 动态检视指令，右侧正在装配角色…", "busy");
+      } catch (e) {
+        setActionStatus("进入动态检视失败：" + e.message, "err");
+        log("动态检视失败: " + e.message);
+      } finally {
+        setBusyButtons(false);
+      }
     }
 
     function cardThumbUrl(ab, trained = false) {
@@ -1570,26 +1944,16 @@
       try {
         let costumePayload = { type: "sekai-gacha:costume", enabled: false };
         if ($("enableCostume").checked) {
-          setActionStatus("正在按需下载并转换 WebGL 服装包（首次拉取约需数秒）…", "busy");
+          setActionStatus(
+            $("enableHairSwap").checked
+              ? "正在计算 3D 颅骨贴合、OKLab 染发与额头投影重烘焙…"
+              : "正在按需下载并转换 WebGL 服装包（首次拉取约需数秒）…",
+            "busy"
+          );
           const resolved = await resolveCurrentOutfit(true);
-          const origin = window.location.origin;
-          const absUrls = {};
-          for (const [k, v] of Object.entries(resolved.bundleUrls || {})) {
-            absUrls[k] = v ? origin + v : "";
-          }
-          costumePayload = {
-            type: "sekai-gacha:costume",
-            enabled: true,
-            characterId: resolved.characterId,
-            unit: resolved.unit,
-            heightMeters: $("normalizeHeight").checked ? 1.58 : resolved.heightMeters,
-            skinColors: resolved.skinColors,
-            faceId: resolved.faceId,
-            accessoryPart: resolved.accessoryPart,
-            stripExtraCurves: $("stripExtraCurves").checked,
-            bundleUrls: absUrls,
-          };
+          costumePayload = buildCostumeMessage(resolved);
         } else {
+          renderHairSwapMetrics(null);
           log("已切换为原版初音默认模型");
         }
 
@@ -1932,23 +2296,32 @@
         $("phaseBadge").textContent = "等待 WebGL";
       }
 
-      const [charsRes, cardsRes] = await Promise.all([
+      const [charsRes, cardsRes, hsPresetsRes] = await Promise.all([
         fetch("/api/characters").then((r) => r.json()),
         fetch("/api/cards?limit=2000").then((r) => r.json()),
+        fetch("/api/hair-swap/presets").then((r) => r.json()).catch(() => ({ presets: [] })),
       ]);
       state.characters = charsRes.characters || [];
       state.cards = cardsRes.cards || [];
       state.cardsById = new Map(state.cards.map((c) => [c.id, c]));
+      state.hairSwap.presets = hsPresetsRes.presets || [];
       loadCustomGachaState();
 
       const charSel = $("characterSelect");
+      const donorSel = $("donorCharSelect");
       const cardCharSel = $("cardCharFilter");
       for (const ch of state.characters) {
         const opt = document.createElement("option");
         opt.value = String(ch.id);
         opt.textContent = `${ch.id}. ${ch.name} (${ch.height}cm)`;
-        if (ch.id === 21) opt.selected = true;
+        if (ch.id === 1) opt.selected = true;
         charSel.appendChild(opt);
+
+        const dopt = document.createElement("option");
+        dopt.value = String(ch.id);
+        dopt.textContent = `${ch.id}. ${ch.name}`;
+        if (ch.id === 21) dopt.selected = true;
+        donorSel.appendChild(dopt);
 
         const copt = document.createElement("option");
         copt.value = String(ch.id);
@@ -1956,9 +2329,11 @@
         cardCharSel.appendChild(copt);
       }
       updateUnitSelect();
-      await loadCostumes(true);
+      await Promise.all([loadCostumes(true), loadDonorHairs(0)]);
+      renderHairSwapPresets();
+      syncHairTweakLabels();
       renderCustomGachaSidebar();
-      log(`角色、服装与 ${state.cards.length} 张卡牌目录加载完成。`);
+      log(`角色、服装、跨角色预设与 ${state.cards.length} 张卡牌目录加载完成。`);
     }
 
     // 侧栏交互
@@ -2120,6 +2495,65 @@
     });
 
     $("playBtn").addEventListener("click", triggerPlay);
+    $("studioBtn").addEventListener("click", () => triggerStudioPreview({ camera: state.studio.active ? undefined : "face_front" }));
+    $("enableHairSwap").addEventListener("change", () => {
+      const on = $("enableHairSwap").checked;
+      $("hairSwapBody").classList.toggle("open", on);
+      if (!on) {
+        state.hairSwap.activePresetId = "";
+        renderHairSwapPresets();
+        renderHairSwapMetrics(null);
+      }
+    });
+    $("donorCharSelect").addEventListener("change", async () => {
+      state.hairSwap.activePresetId = "";
+      renderHairSwapPresets();
+      await loadDonorHairs(0);
+    });
+    $("donorHairSelect").addEventListener("change", () => {
+      state.hairSwap.donorHairId = Number($("donorHairSelect").value) || 0;
+    });
+    for (const id of ["twFitBlend", "twScaleX", "twScaleY", "twScaleZ", "twOffsetY", "twOffsetZ"]) {
+      $(id).addEventListener("input", pushLiveHairTweaks);
+    }
+    $("resetTweaksBtn").addEventListener("click", () => {
+      $("twFitBlend").value = "1";
+      $("twScaleX").value = "1";
+      $("twScaleY").value = "1";
+      $("twScaleZ").value = "1";
+      $("twOffsetY").value = "0";
+      $("twOffsetZ").value = "0";
+      pushLiveHairTweaks();
+    });
+    for (const btn of $("studioCamBar").querySelectorAll("button[data-cam]")) {
+      btn.addEventListener("click", () => {
+        const cam = btn.dataset.cam;
+        state.studio.camera = cam;
+        state.studio.turntable = false;
+        updateStudioHud();
+        postToPlayer({ type: "sekai-gacha:studio", camera: cam, turntable: false });
+      });
+    }
+    $("studioPauseBtn").addEventListener("click", () => {
+      state.studio.paused = !state.studio.paused;
+      updateStudioHud();
+      postToPlayer({ type: "sekai-gacha:studio", paused: state.studio.paused });
+    });
+    $("studioTurnBtn").addEventListener("click", () => {
+      state.studio.turntable = !state.studio.turntable;
+      updateStudioHud();
+      postToPlayer({ type: "sekai-gacha:studio", turntable: state.studio.turntable });
+    });
+    $("studioFxBtn").addEventListener("click", () => {
+      state.studio.showEffects = !state.studio.showEffects;
+      updateStudioHud();
+      postToPlayer({ type: "sekai-gacha:studio", showEffects: state.studio.showEffects });
+    });
+    $("studioExitBtn").addEventListener("click", () => {
+      state.studio.paused = false;
+      state.studio.turntable = false;
+      postToPlayer({ type: "sekai-gacha:studio", active: false });
+    });
     $("skipBtn").addEventListener("click", () => postToPlayer({ type: "sekai-gacha:skip" }));
     $("muteBtn").addEventListener("click", () => {
       state.muted = !state.muted;

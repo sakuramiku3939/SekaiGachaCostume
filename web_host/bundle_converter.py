@@ -186,10 +186,14 @@ class OfficialAssetManager:
         *,
         rewrite_assemblies: bool = True,
         stamp_unity_version: bool = False,
+        texture_overrides: dict[str, object] | None = None,
+        make_meshes_readable: bool = False,
     ) -> tuple[bytes, dict[str, object]]:
         env = UnityPy.load(unityfs_bytes)
         converted_textures = 0
+        overridden_textures = 0
         inlined_meshes = 0
+        readable_meshes = 0
         rewritten_scripts = 0
         shader_count = 0
 
@@ -206,35 +210,50 @@ class OfficialAssetManager:
             tname = obj.type.name
             if tname == "Texture2D":
                 data = obj.read()
-                fmt = int(data.m_TextureFormat)
-                if fmt in ASTC_TEXTURE_FORMATS:
-                    img = data.image
-                    data.set_image(img, target_format=TextureFormat.RGBA32)
+                override_img = texture_overrides.get(data.m_Name) if texture_overrides else None
+                if override_img is not None:
+                    data.set_image(override_img, target_format=TextureFormat.RGBA32)
                     data.save()
+                    overridden_textures += 1
                     converted_textures += 1
-            elif tname == "Mesh" and ress_map:
+                else:
+                    fmt = int(data.m_TextureFormat)
+                    if fmt in ASTC_TEXTURE_FORMATS:
+                        img = data.image
+                        data.set_image(img, target_format=TextureFormat.RGBA32)
+                        data.save()
+                        converted_textures += 1
+            elif tname == "Mesh" and (ress_map or make_meshes_readable):
                 tree = obj.read_typetree()
-                sd = tree.get("m_StreamData")
-                vd = tree.get("m_VertexData")
-                if (
-                    isinstance(sd, dict)
-                    and isinstance(vd, dict)
-                    and int(sd.get("size") or 0) > 0
-                    and len(vd.get("m_DataSize") or b"") == 0
-                ):
-                    sd_path = str(sd.get("path") or "")
-                    ress_name = sd_path.rsplit("/", 1)[-1]
-                    ress_bytes = ress_map.get(ress_name)
-                    if ress_bytes is not None:
-                        off = int(sd.get("offset") or 0)
-                        sz = int(sd.get("size") or 0)
-                        if 0 <= off and off + sz <= len(ress_bytes):
-                            vd["m_DataSize"] = ress_bytes[off : off + sz]
-                            sd["offset"] = 0
-                            sd["size"] = 0
-                            sd["path"] = ""
-                            obj.save_typetree(tree)
-                            inlined_meshes += 1
+                dirty = False
+                if ress_map:
+                    sd = tree.get("m_StreamData")
+                    vd = tree.get("m_VertexData")
+                    if (
+                        isinstance(sd, dict)
+                        and isinstance(vd, dict)
+                        and int(sd.get("size") or 0) > 0
+                        and len(vd.get("m_DataSize") or b"") == 0
+                    ):
+                        sd_path = str(sd.get("path") or "")
+                        ress_name = sd_path.rsplit("/", 1)[-1]
+                        ress_bytes = ress_map.get(ress_name)
+                        if ress_bytes is not None:
+                            off = int(sd.get("offset") or 0)
+                            sz = int(sd.get("size") or 0)
+                            if 0 <= off and off + sz <= len(ress_bytes):
+                                vd["m_DataSize"] = ress_bytes[off : off + sz]
+                                sd["offset"] = 0
+                                sd["size"] = 0
+                                sd["path"] = ""
+                                inlined_meshes += 1
+                                dirty = True
+                if make_meshes_readable and not tree.get("m_IsReadable", False):
+                    tree["m_IsReadable"] = True
+                    readable_meshes += 1
+                    dirty = True
+                if dirty:
+                    obj.save_typetree(tree)
             elif tname == "MonoScript" and rewrite_assemblies:
                 data = obj.read()
                 asm = getattr(data, "m_AssemblyName", "") or ""
@@ -270,7 +289,9 @@ class OfficialAssetManager:
 
         stats = {
             "convertedTextures": converted_textures,
+            "overriddenTextures": overridden_textures,
             "inlinedMeshes": inlined_meshes,
+            "readableMeshes": readable_meshes,
             "rewrittenScripts": rewritten_scripts,
             "shaders": shader_count,
             "outputBytes": len(out_bytes),

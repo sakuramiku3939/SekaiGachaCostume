@@ -26,6 +26,7 @@ if str(HERE) not in sys.path:
 
 from bundle_converter import CONVERTER_VERSION, OfficialAssetManager, load_asset_source  # noqa: E402
 from costume_catalog import CostumeCatalog  # noqa: E402
+from hair_swap_processor import HAIR_SWAP_PRESETS, HairSwapProcessor  # noqa: E402
 
 mimetypes.add_type("application/wasm", ".wasm")
 mimetypes.add_type("application/javascript", ".js")
@@ -84,6 +85,7 @@ class AppState:
             asset_dir=asset_dir,
         )
         self.catalog = CostumeCatalog(self.master_dir, self.assets)
+        self.hair_swap = HairSwapProcessor(self.assets, self.catalog, cache_dir.parent / "hair_swap")
         self.ffmpeg_path = find_ffmpeg()
         self.has_videotoolbox = detect_videotoolbox(self.ffmpeg_path)
 
@@ -261,6 +263,37 @@ class GachaCostumeHandler(BaseHTTPRequestHandler):
                 )
                 return
 
+            if path == "/api/hair-swap/presets":
+                self._send_json(HTTPStatus.OK, {"presets": HAIR_SWAP_PRESETS})
+                return
+
+            if path.startswith("/api/hair-swap/bundle/") and path.endswith(".bundle"):
+                aid = path[len("/api/hair-swap/bundle/") : -len(".bundle")]
+                p = self.state.hair_swap.get_artifact_path("bundle", aid)
+                if p is None:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": f"hair-swap bundle not found: {aid}"})
+                    return
+                self._send_file(p, content_type="application/octet-stream", cache_control="public, max-age=31536000, immutable")
+                return
+
+            if path.startswith("/api/hair-swap/delta/") and path.endswith(".bin"):
+                aid = path[len("/api/hair-swap/delta/") : -len(".bin")]
+                p = self.state.hair_swap.get_artifact_path("delta", aid)
+                if p is None:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": f"hair-swap delta not found: {aid}"})
+                    return
+                self._send_file(p, content_type="application/octet-stream", cache_control="public, max-age=31536000, immutable")
+                return
+
+            if path.startswith("/api/hair-swap/tex/") and path.endswith(".png"):
+                aid = path[len("/api/hair-swap/tex/") : -len(".png")]
+                p = self.state.hair_swap.get_artifact_path("tex", aid)
+                if p is None:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": f"hair-swap tex not found: {aid}"})
+                    return
+                self._send_file(p, content_type="image/png", cache_control="public, max-age=31536000, immutable")
+                return
+
             if path == "/api/bundle":
                 name = str((query.get("name") or [""])[0]).strip()
                 stamp = str((query.get("stamp") or ["0"])[0]) in ("1", "true", "yes")
@@ -298,6 +331,10 @@ class GachaCostumeHandler(BaseHTTPRequestHandler):
                 stamp = bool(body.get("stampUnityVersion", False))
 
                 resolved = self.state.catalog.resolve_outfit(cid, unit, body_id, hair_id, head_id)
+                hair_swap_cfg = body.get("hairSwap")
+                swap_active = isinstance(hair_swap_cfg, dict) and bool(hair_swap_cfg.get("enabled"))
+                forehead_overrides_face = swap_active and str(hair_swap_cfg.get("foreheadMode") or "rebake") != "raw"
+
                 bundle_urls: dict[str, str] = {}
                 bundle_stats: dict[str, object] = {}
                 for part_key, bname in resolved["bundles"].items():
@@ -306,9 +343,51 @@ class GachaCostumeHandler(BaseHTTPRequestHandler):
                         continue
                     q = f"name={quote(bname, safe='')}&v={CONVERTER_VERSION}" + ("&stamp=1" if stamp else "")
                     bundle_urls[part_key] = f"/api/bundle?{q}"
-                    if prepare:
+                    if prepare and not (part_key == "face" and forehead_overrides_face):
                         _p, st = self.state.assets.get_webgl_bundle(bname, stamp_unity_version=stamp)
                         bundle_stats[part_key] = st
+
+                if swap_active:
+                    donor_cid = int(hair_swap_cfg.get("donorCharacterId") or 21)
+                    donor_unit = str(hair_swap_cfg.get("donorUnit") or "")
+                    donor_hair_id = int(hair_swap_cfg.get("donorHairCostume3dId") or 0)
+                    swap_res = self.state.hair_swap.prepare_hair_swap(
+                        target_resolved=resolved,
+                        donor_cid=donor_cid,
+                        donor_unit=donor_unit,
+                        donor_hair_id=donor_hair_id,
+                        dye_enabled=bool(hair_swap_cfg.get("dyeEnabled", True)),
+                        strip_donor_acc=bool(hair_swap_cfg.get("stripDonorAcc", True)),
+                        forehead_mode=str(hair_swap_cfg.get("foreheadMode") or "rebake"),
+                        margin_mm=float(hair_swap_cfg.get("marginMm", 1.8)),
+                        eye_align_weight=float(hair_swap_cfg.get("eyeAlignWeight", 0.75)),
+                        spatial_weight=float(hair_swap_cfg.get("spatialWeight", 1.0)),
+                        hue_shift_deg=float(hair_swap_cfg.get("hueShiftDeg", 0.0)),
+                        sat_scale=float(hair_swap_cfg.get("satScale", 1.0)),
+                        light_shift=float(hair_swap_cfg.get("lightShift", 0.0)),
+                        stamp_unity_version=stamp,
+                    )
+                    swap_urls = swap_res["bundleUrls"]
+                    bundle_urls["donorHair"] = swap_urls["donorHair"]
+                    bundle_urls["hairFitDelta"] = swap_urls["hairFitDelta"]
+                    bundle_urls["donorHairPosXMain"] = swap_urls["donorHairPosXMain"]
+                    bundle_urls["donorHairPosXShadow"] = swap_urls["donorHairPosXShadow"]
+                    if swap_urls.get("faceOverride"):
+                        bundle_urls["face"] = swap_urls["faceOverride"]
+                    resolved["hairSwap"] = {
+                        "enabled": True,
+                        "cached": swap_res["cached"],
+                        "elapsedMs": swap_res["elapsedMs"],
+                        "donor": swap_res["donor"],
+                        "foreheadMode": swap_res["foreheadMode"],
+                        "dyeEnabled": swap_res["dyeEnabled"],
+                        "stripDonorAcc": swap_res["stripDonorAcc"],
+                        "metrics": swap_res["metrics"],
+                        "swatches": swap_res["swatches"],
+                    }
+                    bundle_stats["donorHair"] = swap_res["stats"]["donor"]
+                    if swap_res["stats"]["face"]:
+                        bundle_stats["face"] = swap_res["stats"]["face"]
 
                 resolved["bundleUrls"] = bundle_urls
                 resolved["prepareStats"] = bundle_stats
