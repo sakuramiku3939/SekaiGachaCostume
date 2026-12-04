@@ -92,14 +92,15 @@ class LocalDirectoryAssetSource:
             raise ValueError(f"文件不是标准 UnityFS 格式: {path}")
         return data, str(path)
 
-    def has_local_thumbnail_bundle(self) -> bool:
-        return self._resolve_file("thumbnail/costume") is not None
+    def has_local_thumbnail_bundle(self, bundle_name: str = "thumbnail/costume") -> bool:
+        return self._resolve_file(bundle_name) is not None
 
-    def find_loose_thumbnail(self, stem: str) -> Path | None:
-        if not self._extra_thumb_dir.is_dir():
+    def find_loose_thumbnail(self, stem: str, *, subdir: str = "thumbnails") -> Path | None:
+        base = self.asset_dir / subdir
+        if not base.is_dir():
             return None
         for ext in (".webp", ".png", ".jpg"):
-            cand = self._extra_thumb_dir / f"{stem}{ext}"
+            cand = base / f"{stem}{ext}"
             if cand.is_file():
                 return cand
         return None
@@ -152,10 +153,8 @@ class OfficialAssetManager:
         self._bundle_locks_guard = threading.Lock()
         self._bundle_locks: dict[str, threading.Lock] = {}
         self._thumb_load_lock = threading.Lock()
-        self._thumb_decode_lock = threading.Lock()
-        self._thumb_version_key: tuple[str, str] | None = None
-        self._thumb_env: object | None = None
-        self._thumb_index: dict[str, object] = {}
+        self._thumb_decode_locks: dict[str, threading.Lock] = {}
+        self._thumb_caches: dict[str, tuple[tuple[str, str], object, dict[str, object]]] = {}
 
     def _lock_for(self, key: str) -> threading.Lock:
         with self._bundle_locks_guard:
@@ -319,19 +318,27 @@ class OfficialAssetManager:
             )
             return out_path, stats
 
-    def has_local_thumbnail_bundle(self) -> bool:
-        return self.source.has_local_thumbnail_bundle()
+    def has_local_thumbnail_bundle(self, bundle_name: str = "thumbnail/costume") -> bool:
+        fn = getattr(self.source, "has_local_thumbnail_bundle", None)
+        if not callable(fn):
+            return False
+        try:
+            return bool(fn(bundle_name))
+        except TypeError:
+            return bool(fn()) if bundle_name == "thumbnail/costume" else False
 
-    def _ensure_thumbnail_index(self) -> tuple[str, dict[str, object]]:
+    def _ensure_bundle_thumb_index(self, bundle_name: str) -> tuple[str, dict[str, object]]:
         ver, ahash = self._asset_version_key()
         key = (ver, ahash)
-        if self._thumb_version_key == key and self._thumb_index:
-            return ver, self._thumb_index
+        cached = self._thumb_caches.get(bundle_name)
+        if cached is not None and cached[0] == key and cached[2]:
+            return ver, cached[2]
         with self._thumb_load_lock:
-            if self._thumb_version_key == key and self._thumb_index:
-                return ver, self._thumb_index
+            cached = self._thumb_caches.get(bundle_name)
+            if cached is not None and cached[0] == key and cached[2]:
+                return ver, cached[2]
             t0 = time.time()
-            unityfs_bytes, source_ref = self.source.load_unityfs_bytes("thumbnail/costume")
+            unityfs_bytes, source_ref = self.source.load_unityfs_bytes(bundle_name)
             env = UnityPy.load(unityfs_bytes)
             by_pid = {obj.path_id: obj for obj in env.objects if obj.type.name == "Texture2D"}
             index: dict[str, object] = {}
@@ -345,54 +352,68 @@ class OfficialAssetManager:
                         if tex_obj is not None:
                             index[stem] = tex_obj
                     break
-            self._thumb_env = env
-            self._thumb_index = index
-            self._thumb_version_key = key
+            self._thumb_caches[bundle_name] = (key, env, index)
+            self._thumb_decode_locks.setdefault(bundle_name, threading.Lock())
             print(
                 f"[thumb] 已索引缩略图包 {source_ref} ({len(index)} 张缩略图, 耗时 {time.time() - t0:.2f}s)",
                 flush=True,
             )
-            return ver, self._thumb_index
+            return ver, index
 
     def warmup_thumbnail_index(self) -> None:
-        try:
-            if self.has_local_thumbnail_bundle():
-                self._ensure_thumbnail_index()
-        except Exception as exc:
-            print(f"[thumb] 后台预热索引失败（忽略，首次访问将重试）: {exc}", flush=True)
+        for bname in ("thumbnail/costume", "thumbnail/chara"):
+            try:
+                if self.has_local_thumbnail_bundle(bname):
+                    self._ensure_bundle_thumb_index(bname)
+            except Exception as exc:
+                print(f"[thumb] 后台预热 {bname} 索引失败（忽略，首次访问将重试）: {exc}", flush=True)
 
-    def get_costume_thumbnail(self, name: str) -> Path:
-        clean = name.strip()
-        if not clean or not re.fullmatch(r"[A-Za-z0-9_.-]+", clean):
-            raise ValueError(f"invalid thumbnail name: {name}")
-        stem = clean.lower()
-
-        # 若本地目录已有散图缩略图（如 data/assets/thumbnails/<name>.webp|png），直接返回
+    def _extract_bundle_thumbnail(
+        self,
+        *,
+        bundle_name: str,
+        stems: list[str],
+        cache_subdir: str = "",
+        loose_subdir: str = "thumbnails",
+    ) -> Path:
         loose_fn = getattr(self.source, "find_loose_thumbnail", None)
         if callable(loose_fn):
-            loose_path = loose_fn(stem)
-            if loose_path is not None:
-                return loose_path
+            for st in stems:
+                try:
+                    loose_path = loose_fn(st, subdir=loose_subdir)
+                except TypeError:
+                    loose_path = loose_fn(st) if loose_subdir == "thumbnails" else None
+                if loose_path is not None:
+                    return loose_path
 
         ver, _ahash = self._asset_version_key()
-        ver_dir = self.thumb_cache_dir / ver
-        out_path = ver_dir / f"{stem}.webp"
-        if out_path.is_file():
-            return out_path
+        base_dir = (self.thumb_cache_dir / cache_subdir / ver) if cache_subdir else (self.thumb_cache_dir / ver)
+        for st in stems:
+            cand = base_dir / f"{st}.webp"
+            if cand.is_file():
+                return cand
 
-        ver, index = self._ensure_thumbnail_index()
-        ver_dir = self.thumb_cache_dir / ver
-        out_path = ver_dir / f"{stem}.webp"
-        if out_path.is_file():
-            return out_path
+        ver, index = self._ensure_bundle_thumb_index(bundle_name)
+        base_dir = (self.thumb_cache_dir / cache_subdir / ver) if cache_subdir else (self.thumb_cache_dir / ver)
+        chosen_stem = None
+        tex_obj = None
+        for st in stems:
+            cand = base_dir / f"{st}.webp"
+            if cand.is_file():
+                return cand
+            obj = index.get(st)
+            if obj is not None:
+                chosen_stem = st
+                tex_obj = obj
+                break
 
-        tex_obj = index.get(stem)
-        if tex_obj is None:
-            raise FileNotFoundError(f"thumbnail not found in thumbnail/costume: {clean}")
+        if tex_obj is None or chosen_stem is None:
+            raise FileNotFoundError(f"thumbnail not found in {bundle_name}: {stems[0]}")
 
-        ver_dir.mkdir(parents=True, exist_ok=True)
-        # UnityPy 同一 SerializedFile 的 ObjectReader 共享底层流位置，解码阶段需加锁串行化
-        with self._thumb_decode_lock:
+        out_path = base_dir / f"{chosen_stem}.webp"
+        base_dir.mkdir(parents=True, exist_ok=True)
+        decode_lock = self._thumb_decode_locks.setdefault(bundle_name, threading.Lock())
+        with decode_lock:
             if out_path.is_file():
                 return out_path
             img = tex_obj.read().image
@@ -400,3 +421,32 @@ class OfficialAssetManager:
             img.save(tmp_path, format="WEBP", quality=85)
             tmp_path.replace(out_path)
             return out_path
+
+    def get_costume_thumbnail(self, name: str) -> Path:
+        clean = name.strip()
+        if not clean or not re.fullmatch(r"[A-Za-z0-9_.-]+", clean):
+            raise ValueError(f"invalid thumbnail name: {name}")
+        return self._extract_bundle_thumbnail(
+            bundle_name="thumbnail/costume",
+            stems=[clean.lower()],
+            cache_subdir="",
+            loose_subdir="thumbnails",
+        )
+
+    def get_card_thumbnail(self, assetbundle_name: str, *, trained: bool = False) -> Path:
+        clean = assetbundle_name.strip()
+        if not clean or not re.fullmatch(r"[A-Za-z0-9_.-]+", clean):
+            raise ValueError(f"invalid card thumbnail name: {assetbundle_name}")
+        base = clean.lower()
+        if base.endswith("_normal") or base.endswith("_after_training"):
+            stems = [base]
+        elif trained:
+            stems = [f"{base}_after_training", f"{base}_normal"]
+        else:
+            stems = [f"{base}_normal", f"{base}_after_training"]
+        return self._extract_bundle_thumbnail(
+            bundle_name="thumbnail/chara",
+            stems=stems,
+            cache_subdir="chara",
+            loose_subdir="card_thumbnails",
+        )

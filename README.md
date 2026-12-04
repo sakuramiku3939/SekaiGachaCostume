@@ -17,6 +17,8 @@
 - **纯本地离线图文换装选择器**
   - 直接从本地 `thumbnail/costume` 资源包按需索引并解码缩略图（WebP 缓存），无需依赖外部缩略图站点；
   - 按套装折叠染色变体，支持「本角色专属/卡牌服」筛选、关键词搜索（支持服装名 / 关联卡名 / 染色 / ID）、染色一键切换与同套头饰自动同步。
+- **自定义抽卡结果（1~10 抽逐位置指定）**
+  - 支持自由设定单抽、十连或任意 1~10 张卡牌及先后顺序，从本地 `thumbnail/chara` 离线索引全部卡牌头像（支持普通/特训后头像切换、按角色/稀有度筛选与搜索），开场光球颜色与揭卡顺序严格按指定槽位呈现。
 - **内置 3D 画布 + 游戏原声录制**
   - 旁路采集 WebAudio（BGM / SE / 角色语音）与纯 16:9 WebGL 画布，不录控制台、不录黑边、不录悬浮计时条；
   - 优先采用浏览器硬件 H.264 编码，并调用本机 `ffmpeg`（macOS 自动优先使用 Apple `h264_videotoolbox` 硬件加速）导出高兼容、小体积标准 MP4（`H.264 + 48kHz AAC + faststart`）；
@@ -76,8 +78,10 @@ brew install ffmpeg
      ```text
      data/assets/
      ├── thumbnail/
-     │   └── costume                         # 可选：服装缩略图 AssetBundle（用于图文挑衣）
-     ├── thumbnails/                         # 可选：也可以直接放散图 <thumbnailName>.webp / .png
+     │   ├── costume                         # 可选：服装缩略图 AssetBundle（用于图文挑衣）
+     │   └── chara                           # 可选：卡牌头像缩略图 AssetBundle（用于自定义抽卡结果）
+     ├── thumbnails/                         # 可选：也可以直接放服装散图 <thumbnailName>.webp / .png
+     ├── card_thumbnails/                    # 可选：也可以直接放卡牌散图 <assetbundleName>_normal.webp / .png
      └── live_pv/
          └── model/
              ├── characterv2/

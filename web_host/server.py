@@ -92,7 +92,7 @@ class GachaCostumeHandler(BaseHTTPRequestHandler):
 
     def log_message(self, fmt: str, *args: object) -> None:
         msg = fmt % args
-        if '"GET /api/thumb?' in msg and ' 200 ' in msg:
+        if ('"GET /api/thumb?' in msg or '"GET /api/card-thumb?' in msg) and ' 200 ' in msg:
             return
         print(f"[http] {self.address_string()} - {msg}", flush=True)
 
@@ -215,8 +215,35 @@ class GachaCostumeHandler(BaseHTTPRequestHandler):
 
             if path == "/api/cards":
                 q = str((query.get("q") or [""])[0])
-                limit = min(100, max(1, int((query.get("limit") or ["40"])[0])))
-                self._send_json(HTTPStatus.OK, {"cards": self.state.catalog.search_cards(q, limit=limit)})
+                cid = int((query.get("characterId") or ["0"])[0])
+                rarity = str((query.get("rarity") or [""])[0])
+                limit = min(2000, max(1, int((query.get("limit") or ["2000"])[0])))
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "cards": self.state.catalog.search_cards(
+                            q,
+                            character_id=cid,
+                            rarity=rarity,
+                            limit=limit,
+                        )
+                    },
+                )
+                return
+
+            if path == "/api/card-thumb":
+                name = str((query.get("name") or [""])[0]).strip()
+                trained = str((query.get("trained") or ["0"])[0]) in ("1", "true", "yes")
+                if not name:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "missing ?name="})
+                    return
+                thumb_path = self.state.assets.get_card_thumbnail(name, trained=trained)
+                ctype = mimetypes.guess_type(str(thumb_path))[0] or "image/webp"
+                self._send_file(
+                    thumb_path,
+                    content_type=ctype,
+                    cache_control="public, max-age=31536000, immutable",
+                )
                 return
 
             if path == "/api/thumb":

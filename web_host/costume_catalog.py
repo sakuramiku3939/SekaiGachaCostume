@@ -124,19 +124,34 @@ class CostumeCatalog:
                     self.card_prefix_by_char_group.setdefault((cid, grp), prefix)
 
         raw_cards.sort(key=lambda c: (int(c.get("releaseAt") or 0), int(c.get("id") or 0)), reverse=True)
-        self.cards = [
-            {
+        valid_gacha_rarities = {"rarity_2", "rarity_3", "rarity_4", "rarity_birthday"}
+
+        def clean_card_text(val: Any) -> str:
+            s = re.sub(r"[\x00-\x1f\x7f]+", " ", str(val or "")).strip()
+            return s[:64]
+
+        self.cards = []
+        for c in raw_cards:
+            ab = str(c.get("assetbundleName") or "")
+            rarity = str(c.get("cardRarityType") or "")
+            if not ab or rarity not in valid_gacha_rarities:
+                continue
+            cid = int(c.get("characterId") or 0)
+            ch = self.characters.get(cid, {})
+            ch_name = f"{ch.get('firstName') or ''}{ch.get('givenName') or ''}".strip()
+            self.cards.append({
                 "id": int(c["id"]),
-                "characterId": int(c["characterId"]),
-                "assetbundleName": str(c.get("assetbundleName") or ""),
-                "rarity": str(c.get("cardRarityType") or "rarity_4"),
-                "prefix": str(c.get("prefix") or ""),
-                "phrase": str(c.get("gachaPhrase") or ""),
+                "characterId": cid,
+                "characterName": ch_name,
+                "assetbundleName": ab,
+                "rarity": rarity,
+                "attr": str(c.get("attr") or ""),
+                "prefix": clean_card_text(c.get("prefix")),
+                "phrase": clean_card_text(c.get("gachaPhrase")),
                 "supportUnit": str(c.get("supportUnit") or "none"),
-            }
-            for c in raw_cards
-            if c.get("assetbundleName")
-        ]
+                "releaseAt": int(c.get("releaseAt") or 0),
+                "afterTrainingOnly": str(c.get("initialSpecialTrainingStatus") or "") == "done",
+            })
 
     def _model_for(self, costume_id: int, unit: str) -> dict[str, Any] | None:
         if costume_id <= 0:
@@ -391,12 +406,27 @@ class CostumeCatalog:
             },
         }
 
-    def search_cards(self, query: str = "", limit: int = 40) -> list[dict[str, Any]]:
+    def search_cards(
+        self,
+        query: str = "",
+        *,
+        character_id: int = 0,
+        rarity: str = "",
+        limit: int = 2000,
+    ) -> list[dict[str, Any]]:
         q = query.strip().lower()
+        r_filter = rarity.strip().lower()
         out = []
         for card in self.cards:
+            if character_id > 0 and card["characterId"] != character_id:
+                continue
+            if r_filter and card["rarity"].lower() != r_filter:
+                continue
             if q:
-                hay = f"{card['id']} {card['assetbundleName']} {card['prefix']} {card['phrase']}".lower()
+                hay = (
+                    f"{card['id']} {card['assetbundleName']} {card['characterName']} "
+                    f"{card['prefix']} {card['phrase']}"
+                ).lower()
                 if q not in hay:
                     continue
             out.append(card)

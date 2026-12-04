@@ -264,6 +264,109 @@
       font-size: 10px; color: var(--muted);
     }
     .mini-preview img { width: 100%; height: 100%; object-fit: contain; }
+
+    /* 自定义抽卡结果：侧栏迷你预览条 & 编辑器模态框 */
+    .custom-gacha-bar {
+      display: none; flex-direction: column; gap: 6px;
+      padding: 8px; border-radius: 8px; background: var(--panel-2); border: 1px solid var(--border);
+    }
+    .custom-gacha-bar.show { display: flex; }
+    .custom-gacha-head {
+      display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--muted);
+    }
+    .mini-slot-grid {
+      display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px;
+    }
+    .mini-slot {
+      position: relative; aspect-ratio: 1 / 1; border-radius: 7px; overflow: hidden;
+      background: #171e2d; border: 1.5px solid #2b364d; cursor: pointer;
+      display: flex; align-items: center; justify-content: center; font-size: 10px; color: var(--muted);
+      padding: 0;
+    }
+    .mini-slot:hover { border-color: var(--accent); }
+    .mini-slot img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .mini-slot .slot-num {
+      position: absolute; top: 2px; left: 2px; font-size: 9px; font-weight: 700;
+      padding: 0 4px; border-radius: 4px; background: rgba(10,13,20,0.82); color: #dce7f8;
+    }
+    .r-border-rarity_2 { border-color: #4f8ef7 !important; }
+    .r-border-rarity_3 { border-color: #f4b942 !important; }
+    .r-border-rarity_4 { border-color: #c77dff !important; box-shadow: 0 0 8px rgba(199,125,255,0.28); }
+    .r-border-rarity_birthday { border-color: #ff6ea8 !important; box-shadow: 0 0 8px rgba(255,110,168,0.28); }
+
+    .gacha-slots-section {
+      padding: 12px 16px; border-bottom: 1px solid var(--border); background: #121722;
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .gacha-slots-top {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    }
+    .gacha-slots-grid {
+      display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px;
+    }
+    @media (min-width: 980px) {
+      .gacha-slots-grid.ten-cols { grid-template-columns: repeat(10, minmax(0, 1fr)); }
+    }
+    .gacha-slot-tile {
+      position: relative; background: #171d2b; border: 2px solid #263147; border-radius: 9px;
+      padding: 6px 5px 5px; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 4px;
+      transition: border-color 0.12s, transform 0.1s, background 0.12s;
+    }
+    .gacha-slot-tile:hover { background: #1c2436; }
+    .gacha-slot-tile.editing {
+      border-color: var(--accent) !important;
+      box-shadow: 0 0 0 2px rgba(57,197,187,0.35);
+      background: #162933;
+    }
+    .gacha-slot-img {
+      width: 56px; height: 56px; border-radius: 7px; overflow: hidden;
+      background: #0f141e; border: 1px solid #2a3448;
+      display: flex; align-items: center; justify-content: center;
+      font-size: 11px; color: var(--muted); text-align: center; line-height: 1.25;
+    }
+    .gacha-slot-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .gacha-slot-pos {
+      position: absolute; top: 3px; left: 4px; font-size: 10px; font-weight: 700;
+      color: #a9b8d0; background: rgba(14,17,24,0.85); padding: 0 4px; border-radius: 4px;
+    }
+    .gacha-slot-clear {
+      position: absolute; top: 2px; right: 3px; width: 17px; height: 17px;
+      border-radius: 50%; border: 0; padding: 0; font-size: 11px; line-height: 17px;
+      background: rgba(244,108,108,0.22); color: #ff9a9a; cursor: pointer;
+    }
+    .gacha-slot-clear:hover { background: rgba(244,108,108,0.5); color: #fff; }
+    .gacha-slot-label {
+      width: 100%; font-size: 10px; color: var(--text); text-align: center;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .gacha-slot-rarity {
+      font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 4px;
+    }
+    .r-tag-rarity_2 { background: rgba(79,142,247,0.2); color: #8ab8ff; }
+    .r-tag-rarity_3 { background: rgba(244,185,66,0.2); color: #ffd479; }
+    .r-tag-rarity_4 { background: rgba(199,125,255,0.22); color: #e2b8ff; }
+    .r-tag-rarity_birthday { background: rgba(255,110,168,0.22); color: #ff9ec6; }
+    .card-pick-grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 9px;
+    }
+    .card-pick-tile {
+      background: #171d2b; border: 1.5px solid #263147; border-radius: 9px;
+      padding: 7px; cursor: pointer; display: flex; flex-direction: column; gap: 5px;
+      text-align: left; transition: transform 0.1s, border-color 0.12s, background 0.12s;
+    }
+    .card-pick-tile:hover { border-color: var(--accent); background: #1c2436; transform: translateY(-1px); }
+    .card-pick-thumb {
+      width: 100%; aspect-ratio: 1 / 1; border-radius: 7px; overflow: hidden;
+      background: #101520; position: relative; display: flex; align-items: center; justify-content: center;
+    }
+    .card-pick-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .card-pick-name {
+      font-size: 11px; font-weight: 600; color: var(--text); line-height: 1.25;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 28px;
+    }
+    .card-pick-sub {
+      font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
   </style>
 </head>
 <body>
@@ -349,12 +452,13 @@
       <div class="card">
         <h2>2. 抽卡演出控制</h2>
         <div class="row">
-          <label>演示预设
+          <label>抽卡模式
             <select id="drawPreset">
-              <option value="ten_r4">十连（含 ★4）</option>
-              <option value="ten_r3">十连（最高 ★3）</option>
-              <option value="single_r4">单抽 ★4</option>
-              <option value="single_bd">单抽 生日卡</option>
+              <option value="ten_r4">随机十连（含 ★4）</option>
+              <option value="ten_r3">随机十连（最高 ★3）</option>
+              <option value="single_r4">随机单抽 ★4</option>
+              <option value="single_bd">随机单抽 生日卡</option>
+              <option value="custom">自定义抽卡结果（指定位置卡牌）</option>
             </select>
           </label>
           <label>文字区域
@@ -364,6 +468,16 @@
               <option value="tw">台服字体 (tw)</option>
             </select>
           </label>
+        </div>
+        <div class="row">
+          <button type="button" class="secondary" id="editGachaBtn">🎴 自定义各位置抽卡结果…</button>
+        </div>
+        <div class="custom-gacha-bar" id="customGachaBar">
+          <div class="custom-gacha-head">
+            <span id="customGachaLabel">自定义 10 抽</span>
+            <span id="customGachaHint">点击任意位置修改</span>
+          </div>
+          <div class="mini-slot-grid" id="customGachaMiniGrid"></div>
         </div>
         <div class="row">
           <button class="primary" id="playBtn">▶ 开始抽卡演出</button>
@@ -448,6 +562,72 @@
     </div>
   </div>
 
+  <!-- 自定义抽卡结果编辑器模态框 -->
+  <div class="modal-backdrop" id="gachaModal">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-label="自定义抽卡结果编辑器">
+      <div class="modal-header">
+        <div class="part-tabs" style="align-items:center;">
+          <strong style="font-size:14px;margin-right:6px;">🎴 自定义抽卡结果</strong>
+          <button type="button" class="tab-btn active" id="gachaCount10Btn">十连 (10 抽)</button>
+          <button type="button" class="tab-btn" id="gachaCount1Btn">单抽 (1 抽)</button>
+          <button type="button" class="chip-btn" id="gachaMinusSlotBtn" title="减少一个位置">－</button>
+          <span class="modal-count" id="gachaCountText">10 抽</span>
+          <button type="button" class="chip-btn" id="gachaPlusSlotBtn" title="增加一个位置">＋</button>
+        </div>
+        <button type="button" class="secondary" id="closeGachaModalBtn">✕ 关闭 (Esc)</button>
+      </div>
+
+      <div class="gacha-slots-section">
+        <div class="gacha-slots-top">
+          <span class="modal-count" id="gachaActiveSlotTip">正在编辑第 1 抽：点击下方任意卡牌填入，并自动跳到下一抽（空位播放时自动随机 ★2）</span>
+          <div class="scope-group">
+            <button type="button" class="chip-btn" id="gachaMoveLeftBtn">◀ 左移</button>
+            <button type="button" class="chip-btn" id="gachaMoveRightBtn">右移 ▶</button>
+            <button type="button" class="chip-btn" id="gachaFillEmptyBtn">随机填满空位</button>
+            <button type="button" class="chip-btn" id="gachaClearAllBtn">清空全部</button>
+          </div>
+        </div>
+        <div class="gacha-slots-grid ten-cols" id="gachaSlotsGrid"></div>
+      </div>
+
+      <div class="modal-toolbar">
+        <select id="cardCharFilter" style="width:auto;min-width:140px;padding:5px 8px;font-size:12px;">
+          <option value="0">全部角色 (26)</option>
+        </select>
+        <div class="scope-group" id="cardRarityGroup">
+          <button type="button" class="chip-btn active" data-rarity="">全部</button>
+          <button type="button" class="chip-btn" data-rarity="rarity_4">★4</button>
+          <button type="button" class="chip-btn" data-rarity="rarity_birthday">🎂生日</button>
+          <button type="button" class="chip-btn" data-rarity="rarity_3">★3</button>
+          <button type="button" class="chip-btn" data-rarity="rarity_2">★2</button>
+        </div>
+        <label class="checkbox" style="margin:0;white-space:nowrap;">
+          <input id="cardTrainedToggle" type="checkbox" />
+          特训后头像
+        </label>
+        <input id="cardSearchInput" class="modal-search" type="text" placeholder="搜索卡名 / 角色 / 台词 / 资源ID (如 res021)…" />
+        <span class="modal-count" id="cardPickerCount"></span>
+      </div>
+
+      <div class="picker-scroll" id="cardPickerScroll">
+        <div class="card-pick-grid" id="cardPickerGrid"></div>
+        <div class="load-more-wrap" id="cardLoadMoreWrap" style="display:none;">
+          <button type="button" class="secondary" id="cardLoadMoreBtn">加载更多卡牌…</button>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <div class="footer-dyes">
+          <span class="footer-label" id="gachaModalSummary">未指定空位将在演出时自动随机填充 ★2</span>
+        </div>
+        <div class="footer-actions">
+          <button type="button" class="secondary" id="gachaApplyBtn">保存并使用此配置</button>
+          <button type="button" class="primary" id="gachaApplyPlayBtn">▶ 保存并立即开抽</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script>
     const $ = (id) => document.getElementById(id);
     const BATCH_SIZE = 60;
@@ -469,6 +649,19 @@
         renderedCount: 0,
       },
       cards: [],
+      cardsById: new Map(),
+      customGacha: {
+        open: false,
+        count: 10,
+        slots: Array(10).fill(null),
+        activeSlot: 0,
+        charFilter: 0,
+        rarityFilter: "",
+        trained: false,
+        query: "",
+        filteredCards: [],
+        renderedCount: 0,
+      },
       webglReady: false,
       ffmpegReady: false,
       playerReady: false,
@@ -591,7 +784,7 @@
       } else if (ev.data.type === "sekai-gacha:log") {
         log(`[Unity ${ev.data.level}] ${ev.data.text}`);
       } else if (ev.data.type === "sekai-gacha:hotkey" && ev.data.key === "r") {
-        if (!state.picker.open) toggleRecording();
+        if (!state.picker.open && !state.customGacha.open) toggleRecording();
       }
     });
 
@@ -1057,6 +1250,271 @@
       return data;
     }
 
+    function cardThumbUrl(ab, trained = false) {
+      if (!ab) return "";
+      return `/api/card-thumb?name=${encodeURIComponent(ab)}&trained=${trained ? 1 : 0}`;
+    }
+
+    function createCardThumbImg(ab, trained = false, altText = "") {
+      const img = document.createElement("img");
+      img.loading = "lazy";
+      img.decoding = "async";
+      img.alt = altText;
+      img.src = cardThumbUrl(ab, trained);
+      img.onerror = () => { img.style.display = "none"; };
+      return img;
+    }
+
+    function rarityShortLabel(r) {
+      if (r === "rarity_4") return "★4";
+      if (r === "rarity_birthday") return "🎂BD";
+      if (r === "rarity_3") return "★3";
+      return "★2";
+    }
+
+    const CUSTOM_GACHA_STORAGE_KEY = "sekai_gacha_custom_draw_v1";
+
+    function saveCustomGachaState() {
+      try {
+        localStorage.setItem(CUSTOM_GACHA_STORAGE_KEY, JSON.stringify({
+          count: state.customGacha.count,
+          slots: state.customGacha.slots,
+        }));
+      } catch (e) {}
+    }
+
+    function loadCustomGachaState() {
+      try {
+        const raw = localStorage.getItem(CUSTOM_GACHA_STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.count === "number") {
+          state.customGacha.count = Math.min(10, Math.max(1, Math.round(parsed.count)));
+        }
+        if (parsed && Array.isArray(parsed.slots)) {
+          for (let i = 0; i < 10; i++) {
+            const cid = parsed.slots[i];
+            state.customGacha.slots[i] = (typeof cid === "number" && state.cardsById.has(cid)) ? cid : null;
+          }
+        }
+      } catch (e) {}
+    }
+
+    function predictCustomOrbLabel() {
+      const cg = state.customGacha;
+      let maxRank = 2;
+      let assigned = 0;
+      for (let i = 0; i < cg.count; i++) {
+        const card = cg.slots[i] ? state.cardsById.get(cg.slots[i]) : null;
+        if (!card) continue;
+        assigned++;
+        if (card.rarity === "rarity_4" || card.rarity === "rarity_birthday") maxRank = 4;
+        else if (card.rarity === "rarity_3" && maxRank < 3) maxRank = 3;
+      }
+      const orb = maxRank >= 4 ? "彩球 (★4/生日，含原版概率翻彩)" : maxRank === 3 ? "金球 (★3)" : "蓝球 (★2)";
+      return { assigned, orb };
+    }
+
+    function renderCustomGachaSidebar() {
+      const isCustom = $("drawPreset").value === "custom";
+      const bar = $("customGachaBar");
+      bar.classList.toggle("show", isCustom);
+      if (!isCustom) return;
+
+      const cg = state.customGacha;
+      const { assigned } = predictCustomOrbLabel();
+      $("customGachaLabel").textContent = `自定义 ${cg.count} 抽（已定 ${assigned}/${cg.count}）`;
+      const grid = $("customGachaMiniGrid");
+      grid.innerHTML = "";
+      for (let i = 0; i < cg.count; i++) {
+        const card = cg.slots[i] ? state.cardsById.get(cg.slots[i]) : null;
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "mini-slot" + (card ? ` r-border-${card.rarity}` : "");
+        btn.title = card
+          ? `第 ${i + 1} 抽：${rarityShortLabel(card.rarity)} ${card.characterName} - ${card.prefix}`
+          : `第 ${i + 1} 抽：空位（播放时随机 ★2）`;
+        if (card) {
+          btn.appendChild(createCardThumbImg(card.assetbundleName, false, card.prefix));
+        } else {
+          btn.textContent = "随机";
+        }
+        const badge = document.createElement("span");
+        badge.className = "slot-num";
+        badge.textContent = String(i + 1);
+        btn.appendChild(badge);
+        btn.addEventListener("click", () => openGachaModal(i));
+        grid.appendChild(btn);
+      }
+    }
+
+    function renderGachaSlots() {
+      const cg = state.customGacha;
+      if (cg.activeSlot >= cg.count) cg.activeSlot = cg.count - 1;
+      if (cg.activeSlot < 0) cg.activeSlot = 0;
+
+      $("gachaCount10Btn").classList.toggle("active", cg.count === 10);
+      $("gachaCount1Btn").classList.toggle("active", cg.count === 1);
+      $("gachaCountText").textContent = `${cg.count} 抽`;
+
+      const grid = $("gachaSlotsGrid");
+      grid.classList.toggle("ten-cols", cg.count > 5);
+      grid.innerHTML = "";
+
+      for (let i = 0; i < cg.count; i++) {
+        const card = cg.slots[i] ? state.cardsById.get(cg.slots[i]) : null;
+        const tile = document.createElement("div");
+        tile.className = "gacha-slot-tile" +
+          (card ? ` r-border-${card.rarity}` : "") +
+          (i === cg.activeSlot ? " editing" : "");
+        tile.addEventListener("click", () => {
+          cg.activeSlot = i;
+          renderGachaSlots();
+        });
+
+        const pos = document.createElement("span");
+        pos.className = "gacha-slot-pos";
+        pos.textContent = `#${i + 1}`;
+        tile.appendChild(pos);
+
+        if (card) {
+          const clr = document.createElement("button");
+          clr.type = "button";
+          clr.className = "gacha-slot-clear";
+          clr.textContent = "×";
+          clr.title = "清空此位置（改为随机 ★2）";
+          clr.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            cg.slots[i] = null;
+            cg.activeSlot = i;
+            saveCustomGachaState();
+            renderGachaSlots();
+            renderCustomGachaSidebar();
+          });
+          tile.appendChild(clr);
+        }
+
+        const imgBox = document.createElement("div");
+        imgBox.className = "gacha-slot-img";
+        if (card) {
+          imgBox.appendChild(createCardThumbImg(card.assetbundleName, cg.trained, card.prefix));
+        } else {
+          imgBox.textContent = "随机\n★2";
+        }
+        tile.appendChild(imgBox);
+
+        const rTag = document.createElement("span");
+        rTag.className = "gacha-slot-rarity " + (card ? `r-tag-${card.rarity}` : "r-tag-rarity_2");
+        rTag.textContent = card ? rarityShortLabel(card.rarity) : "空位";
+        tile.appendChild(rTag);
+
+        const lbl = document.createElement("div");
+        lbl.className = "gacha-slot-label";
+        lbl.textContent = card ? (card.prefix || card.characterName) : "自动随机";
+        lbl.title = card ? `${card.characterName} · ${card.prefix} (${card.assetbundleName})` : "播放时自动随机抽一张 ★2";
+        tile.appendChild(lbl);
+
+        grid.appendChild(tile);
+      }
+
+      const { assigned, orb } = predictCustomOrbLabel();
+      $("gachaActiveSlotTip").textContent =
+        `正在编辑第 ${cg.activeSlot + 1} / ${cg.count} 抽：点击下方卡牌即可填入并自动跳至下一抽`;
+      $("gachaModalSummary").textContent =
+        `已指定 ${assigned}/${cg.count} 个位置（空位自动随机 ★2） · 开场预告：${orb}`;
+    }
+
+    function computeFilteredCards() {
+      const cg = state.customGacha;
+      const q = cg.query.trim().toLowerCase();
+      cg.filteredCards = state.cards.filter((c) => {
+        if (cg.charFilter > 0 && c.characterId !== cg.charFilter) return false;
+        if (cg.rarityFilter && c.rarity !== cg.rarityFilter) return false;
+        if (q) {
+          const hay = `${c.id} ${c.assetbundleName} ${c.characterName} ${c.prefix} ${c.phrase}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+      cg.renderedCount = 0;
+      $("cardPickerCount").textContent = `共 ${cg.filteredCards.length} 张卡`;
+    }
+
+    function appendNextCardBatch() {
+      const cg = state.customGacha;
+      const grid = $("cardPickerGrid");
+      const start = cg.renderedCount;
+      const end = Math.min(cg.filteredCards.length, start + BATCH_SIZE);
+      const frag = document.createDocumentFragment();
+
+      for (let i = start; i < end; i++) {
+        const card = cg.filteredCards[i];
+        const tile = document.createElement("button");
+        tile.type = "button";
+        tile.className = `card-pick-tile r-border-${card.rarity}`;
+
+        const thumb = document.createElement("div");
+        thumb.className = "card-pick-thumb";
+        thumb.appendChild(createCardThumbImg(card.assetbundleName, cg.trained, card.prefix));
+        const rBadge = document.createElement("span");
+        rBadge.className = `tag-tl r-tag-${card.rarity}`;
+        rBadge.textContent = rarityShortLabel(card.rarity);
+        thumb.appendChild(rBadge);
+
+        const nameEl = document.createElement("div");
+        nameEl.className = "card-pick-name";
+        nameEl.textContent = card.prefix || card.assetbundleName;
+
+        const subEl = document.createElement("div");
+        subEl.className = "card-pick-sub";
+        subEl.textContent = `${card.characterName} · #${card.id}`;
+
+        tile.appendChild(thumb);
+        tile.appendChild(nameEl);
+        tile.appendChild(subEl);
+
+        tile.addEventListener("click", () => {
+          cg.slots[cg.activeSlot] = card.id;
+          if (cg.activeSlot + 1 < cg.count) cg.activeSlot++;
+          saveCustomGachaState();
+          renderGachaSlots();
+          renderCustomGachaSidebar();
+        });
+        frag.appendChild(tile);
+      }
+
+      grid.appendChild(frag);
+      cg.renderedCount = end;
+      $("cardLoadMoreWrap").style.display = end < cg.filteredCards.length ? "flex" : "none";
+      if (end < cg.filteredCards.length) {
+        $("cardLoadMoreBtn").textContent = `加载更多（剩余 ${cg.filteredCards.length - end} 张）`;
+      }
+    }
+
+    function refreshCardPickerGrid() {
+      computeFilteredCards();
+      $("cardPickerGrid").innerHTML = "";
+      $("cardPickerScroll").scrollTop = 0;
+      appendNextCardBatch();
+    }
+
+    function openGachaModal(focusSlot = null) {
+      if (!state.cards.length) return;
+      const cg = state.customGacha;
+      cg.open = true;
+      if (typeof focusSlot === "number" && focusSlot >= 0 && focusSlot < cg.count) {
+        cg.activeSlot = focusSlot;
+      }
+      renderGachaSlots();
+      refreshCardPickerGrid();
+      $("gachaModal").classList.add("open");
+    }
+
+    function closeGachaModal() {
+      state.customGacha.open = false;
+      $("gachaModal").classList.remove("open");
+    }
+
     function pickDemoCards(preset) {
       const byRarity = (r) => state.cards.filter((c) => c.rarity === r);
       const r2 = byRarity("rarity_2");
@@ -1065,6 +1523,15 @@
       const bd = byRarity("rarity_birthday");
       const sample = (arr) => arr[Math.floor(Math.random() * arr.length)] || state.cards[0];
       const toMsg = (c) => ({ id: c.assetbundleName, rarity: c.rarity, prefix: c.prefix, phrase: c.phrase });
+      if (preset === "custom") {
+        const cg = state.customGacha;
+        const list = [];
+        for (let i = 0; i < cg.count; i++) {
+          const picked = cg.slots[i] ? state.cardsById.get(cg.slots[i]) : null;
+          list.push(toMsg(picked || sample(r2)));
+        }
+        return list;
+      }
       if (preset === "single_r4") return [toMsg(sample(r4))];
       if (preset === "single_bd") return [toMsg(sample(bd.length ? bd : r4))];
       const list = [];
@@ -1404,22 +1871,31 @@
 
       const [charsRes, cardsRes] = await Promise.all([
         fetch("/api/characters").then((r) => r.json()),
-        fetch("/api/cards?limit=100").then((r) => r.json()),
+        fetch("/api/cards?limit=2000").then((r) => r.json()),
       ]);
       state.characters = charsRes.characters || [];
       state.cards = cardsRes.cards || [];
+      state.cardsById = new Map(state.cards.map((c) => [c.id, c]));
+      loadCustomGachaState();
 
       const charSel = $("characterSelect");
+      const cardCharSel = $("cardCharFilter");
       for (const ch of state.characters) {
         const opt = document.createElement("option");
         opt.value = String(ch.id);
         opt.textContent = `${ch.id}. ${ch.name} (${ch.height}cm)`;
         if (ch.id === 21) opt.selected = true;
         charSel.appendChild(opt);
+
+        const copt = document.createElement("option");
+        copt.value = String(ch.id);
+        copt.textContent = `${ch.id}. ${ch.name}`;
+        cardCharSel.appendChild(copt);
       }
       updateUnitSelect();
       await loadCostumes(true);
-      log("角色与服装目录加载完成（点击身体/发型/头饰卡片可看缩略图挑选）。");
+      renderCustomGachaSidebar();
+      log(`角色、服装与 ${state.cards.length} 张卡牌目录加载完成。`);
     }
 
     // 侧栏交互
@@ -1448,6 +1924,138 @@
         setBusyButtons(false);
       }
     });
+    $("drawPreset").addEventListener("change", () => {
+      renderCustomGachaSidebar();
+    });
+    $("editGachaBtn").addEventListener("click", () => {
+      openGachaModal(0);
+    });
+    $("gachaCount10Btn").addEventListener("click", () => {
+      state.customGacha.count = 10;
+      saveCustomGachaState();
+      renderGachaSlots();
+      renderCustomGachaSidebar();
+    });
+    $("gachaCount1Btn").addEventListener("click", () => {
+      state.customGacha.count = 1;
+      state.customGacha.activeSlot = 0;
+      saveCustomGachaState();
+      renderGachaSlots();
+      renderCustomGachaSidebar();
+    });
+    $("gachaMinusSlotBtn").addEventListener("click", () => {
+      if (state.customGacha.count > 1) {
+        state.customGacha.count--;
+        saveCustomGachaState();
+        renderGachaSlots();
+        renderCustomGachaSidebar();
+      }
+    });
+    $("gachaPlusSlotBtn").addEventListener("click", () => {
+      if (state.customGacha.count < 10) {
+        state.customGacha.count++;
+        saveCustomGachaState();
+        renderGachaSlots();
+        renderCustomGachaSidebar();
+      }
+    });
+    $("gachaMoveLeftBtn").addEventListener("click", () => {
+      const cg = state.customGacha;
+      if (cg.activeSlot <= 0) return;
+      const i = cg.activeSlot;
+      [cg.slots[i - 1], cg.slots[i]] = [cg.slots[i], cg.slots[i - 1]];
+      cg.activeSlot = i - 1;
+      saveCustomGachaState();
+      renderGachaSlots();
+      renderCustomGachaSidebar();
+    });
+    $("gachaMoveRightBtn").addEventListener("click", () => {
+      const cg = state.customGacha;
+      if (cg.activeSlot + 1 >= cg.count) return;
+      const i = cg.activeSlot;
+      [cg.slots[i + 1], cg.slots[i]] = [cg.slots[i], cg.slots[i + 1]];
+      cg.activeSlot = i + 1;
+      saveCustomGachaState();
+      renderGachaSlots();
+      renderCustomGachaSidebar();
+    });
+    $("gachaFillEmptyBtn").addEventListener("click", () => {
+      const cg = state.customGacha;
+      const r2 = state.cards.filter((c) => c.rarity === "rarity_2");
+      const pool = r2.length ? r2 : state.cards;
+      if (!pool.length) return;
+      for (let i = 0; i < cg.count; i++) {
+        if (!cg.slots[i]) {
+          cg.slots[i] = pool[Math.floor(Math.random() * pool.length)].id;
+        }
+      }
+      saveCustomGachaState();
+      renderGachaSlots();
+      renderCustomGachaSidebar();
+    });
+    $("gachaClearAllBtn").addEventListener("click", () => {
+      state.customGacha.slots = Array(10).fill(null);
+      state.customGacha.activeSlot = 0;
+      saveCustomGachaState();
+      renderGachaSlots();
+      renderCustomGachaSidebar();
+    });
+    $("cardCharFilter").addEventListener("change", (ev) => {
+      state.customGacha.charFilter = Number(ev.target.value) || 0;
+      refreshCardPickerGrid();
+    });
+    for (const btn of $("cardRarityGroup").querySelectorAll("button[data-rarity]")) {
+      btn.addEventListener("click", () => {
+        state.customGacha.rarityFilter = btn.dataset.rarity || "";
+        for (const b of $("cardRarityGroup").querySelectorAll("button[data-rarity]")) {
+          b.classList.toggle("active", b === btn);
+        }
+        refreshCardPickerGrid();
+      });
+    }
+    $("cardTrainedToggle").addEventListener("change", (ev) => {
+      state.customGacha.trained = !!ev.target.checked;
+      renderGachaSlots();
+      refreshCardPickerGrid();
+    });
+    let cardSearchTimer = null;
+    $("cardSearchInput").addEventListener("input", (ev) => {
+      clearTimeout(cardSearchTimer);
+      const val = ev.target.value;
+      cardSearchTimer = setTimeout(() => {
+        state.customGacha.query = val;
+        refreshCardPickerGrid();
+      }, 120);
+    });
+    $("cardLoadMoreBtn").addEventListener("click", appendNextCardBatch);
+    $("cardPickerScroll").addEventListener("scroll", () => {
+      const sc = $("cardPickerScroll");
+      if (
+        state.customGacha.renderedCount < state.customGacha.filteredCards.length &&
+        sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 280
+      ) {
+        appendNextCardBatch();
+      }
+    });
+    $("closeGachaModalBtn").addEventListener("click", closeGachaModal);
+    $("gachaApplyBtn").addEventListener("click", () => {
+      $("drawPreset").value = "custom";
+      saveCustomGachaState();
+      renderCustomGachaSidebar();
+      closeGachaModal();
+      setActionStatus("已保存自定义抽卡结果，点击「开始抽卡演出」按指定顺序开抽。", "ok");
+    });
+    $("gachaApplyPlayBtn").addEventListener("click", () => {
+      $("drawPreset").value = "custom";
+      saveCustomGachaState();
+      renderCustomGachaSidebar();
+      closeGachaModal();
+      triggerPlay();
+    });
+    $("gachaModal").addEventListener("click", (ev) => {
+      if (ev.target === $("gachaModal")) closeGachaModal();
+    });
+
     $("playBtn").addEventListener("click", triggerPlay);
     $("skipBtn").addEventListener("click", () => postToPlayer({ type: "sekai-gacha:skip" }));
     $("muteBtn").addEventListener("click", () => {
@@ -1523,14 +2131,14 @@
       if (ev.target === $("pickerModal")) closePicker();
     });
     window.addEventListener("keydown", (ev) => {
-      if (ev.key === "Escape" && state.picker.open) {
-        closePicker();
-        return;
+      if (ev.key === "Escape") {
+        if (state.customGacha.open) { closeGachaModal(); return; }
+        if (state.picker.open) { closePicker(); return; }
       }
       if (
         (ev.key === "r" || ev.key === "R") &&
         !ev.metaKey && !ev.ctrlKey && !ev.altKey &&
-        !state.picker.open &&
+        !state.picker.open && !state.customGacha.open &&
         !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)
       ) {
         ev.preventDefault();

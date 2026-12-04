@@ -34,9 +34,9 @@ class CustomAssetSource:
             raise FileNotFoundError(f"bundle not found: {target}")
         return target.read_bytes(), str(target)
 
-    def has_local_thumbnail_bundle(self) -> bool:
-        """若 thumbnail/costume 已在本地就绪，返回 True 以便启动时后台预热缩略图索引。"""
-        return (self.asset_dir / "thumbnail/costume").is_file()
+    def has_local_thumbnail_bundle(self, bundle_name: str = "thumbnail/costume") -> bool:
+        """若 thumbnail/costume 或 thumbnail/chara 已在本地就绪，返回 True 以便启动时后台预热缩略图索引。"""
+        return (self.asset_dir / bundle_name).is_file()
 
 
 def create_asset_source(*, asset_dir: Path) -> CustomAssetSource:
