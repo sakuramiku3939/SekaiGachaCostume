@@ -30,6 +30,7 @@ class CostumeCatalog:
         self.costumes: dict[int, dict[str, Any]] = {}
         self.models_by_costume_unit: dict[tuple[int, str], dict[str, Any]] = {}
         self.models_by_costume_any: dict[int, list[dict[str, Any]]] = {}
+        self.model_units_by_char: dict[int, set[str]] = {}
         self.default_hair_by_head_unit: dict[tuple[int, str], int] = {}
         self.default_outfit_by_char_unit: dict[tuple[int, str], dict[str, int]] = {}
         self.own_card_groups_by_char: dict[int, set[int]] = {}
@@ -63,11 +64,17 @@ class CostumeCatalog:
 
         self.models_by_costume_unit.clear()
         self.models_by_costume_any.clear()
+        self.model_units_by_char.clear()
         for row in self._load_json("costume3dModels.json"):
             cos_id = int(row["costume3dId"])
             unit = str(row.get("unit") or "")
             self.models_by_costume_unit[(cos_id, unit)] = row
             self.models_by_costume_any.setdefault(cos_id, []).append(row)
+            cos = self.costumes.get(cos_id)
+            if cos is not None and unit:
+                cid = int(cos.get("characterId") or 0)
+                if cid > 0:
+                    self.model_units_by_char.setdefault(cid, set()).add(unit)
 
         self.default_hair_by_head_unit.clear()
         for row in self._load_json("costume3dModelDefaultHairs.json"):
@@ -207,7 +214,14 @@ class CostumeCatalog:
         result = []
         for cid in sorted(self.characters.keys()):
             c = self.characters[cid]
-            units = self.units_by_character.get(cid, [str(c.get("unit") or "piapro")])
+            raw_units = self.units_by_character.get(cid, [str(c.get("unit") or "piapro")])
+            # 仅保留在 costume3dModels 中实际拥有模型配置的组合：
+            # 除初音ミク（id=21）分属 6 个组合外，其余 5 位 VIRTUAL SINGER（22~26）仅在 piapro 下配置服装模型。
+            active_units = self.model_units_by_char.get(cid)
+            if active_units:
+                units = [u for u in raw_units if u in active_units] or raw_units
+            else:
+                units = raw_units
             full_name = f"{c.get('firstName') or ''}{c.get('givenName') or ''}".strip()
             unit_items = []
             for u in units:
@@ -270,7 +284,8 @@ class CostumeCatalog:
                 "colorId": int(cos.get("colorId") or 1),
                 "colorName": color_name,
                 "label": label,
-                "thumbnail": str(cos.get("assetbundleName") or ""),
+                # 优先使用 costume3dModels 按 (costume3dId, unit) 指定的缩略图名（如各 SEKAI ミク默认发型 hair_default_22..26）
+                "thumbnail": str(model.get("thumbnailAssetbundleName") or cos.get("assetbundleName") or ""),
                 "rarity": str(cos.get("costume3dRarity") or ""),
                 "isOwnCard": is_own_card,
                 "cardPrefix": card_prefix,
