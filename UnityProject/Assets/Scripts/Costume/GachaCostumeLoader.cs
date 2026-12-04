@@ -29,15 +29,31 @@ namespace SekaiGacha
         public string FaceUrl = "";
         public string AccessoryUrl = "";
         public string AccessoryColorUrl = "";
+        public string DonorHairUrl = "";
+        public string HairFitDeltaUrl = "";
+        public string DonorHairPosXMainUrl = "";
+        public string DonorHairPosXShadowUrl = "";
         public bool StripExtraCurves = true;
+        public bool StripDonorAcc = true;
+        public GachaHairTweaks HairTweaks = GachaHairTweaks.Default;
 
         public bool IsValid => !string.IsNullOrEmpty(BodyUrl) && !string.IsNullOrEmpty(FaceUrl);
+        public bool HasDonorHair => !string.IsNullOrEmpty(DonorHairUrl);
 
         public string BundleCacheKey =>
-            string.Join("|", BodyUrl ?? "", BodyColorUrl ?? "", FaceUrl ?? "", AccessoryUrl ?? "", AccessoryColorUrl ?? "");
+            string.Join("|",
+                BodyUrl ?? "",
+                BodyColorUrl ?? "",
+                FaceUrl ?? "",
+                AccessoryUrl ?? "",
+                AccessoryColorUrl ?? "",
+                DonorHairUrl ?? "",
+                HairFitDeltaUrl ?? "",
+                DonorHairPosXMainUrl ?? "",
+                DonorHairPosXShadowUrl ?? "");
 
         public string SpecKey =>
-            $"{CharacterId}|{Unit}|{HeightMeters:F4}|{FaceId}|{AccessoryPart}|{StripExtraCurves}|{BundleCacheKey}|" +
+            $"{CharacterId}|{Unit}|{HeightMeters:F4}|{FaceId}|{AccessoryPart}|{StripExtraCurves}|{StripDonorAcc}|{BundleCacheKey}|" +
             (SkinColors != null && SkinColors.Length >= 3
                 ? $"{UnityEngine.ColorUtility.ToHtmlStringRGB(SkinColors[0])},{UnityEngine.ColorUtility.ToHtmlStringRGB(SkinColors[1])},{UnityEngine.ColorUtility.ToHtmlStringRGB(SkinColors[2])}"
                 : "default");
@@ -59,14 +75,30 @@ namespace SekaiGacha
         AssetBundle faceBundle;
         AssetBundle accessoryBundle;
         AssetBundle accessoryColorBundle;
+        AssetBundle donorHairBundle;
+        byte[] hairFitDeltaBytes;
+        Texture2D donorHairPosXMainTex;
+        Texture2D donorHairPosXShadowTex;
 
         readonly List<Material> runtimeClonedMaterials = new List<Material>();
 
         public string LastError { get; private set; }
+        public GachaHairSwapRuntime ActiveHairRuntime { get; private set; }
 
         public bool IsLoadedFor(GachaCostumeSpec spec)
         {
-            return spec != null && spec.IsValid && loadedBundleKey == spec.BundleCacheKey && bodyBundle != null && faceBundle != null;
+            if (spec == null || !spec.IsValid || loadedBundleKey != spec.BundleCacheKey || bodyBundle == null || faceBundle == null)
+                return false;
+            if (spec.HasDonorHair && donorHairBundle == null)
+                return false;
+            return true;
+        }
+
+        public bool ApplyHairTweaks(GachaHairTweaks tweaks)
+        {
+            if (ActiveHairRuntime == null) return false;
+            ActiveHairRuntime.ApplyTweaks(tweaks);
+            return true;
         }
 
         public void UnloadBundles()
@@ -77,6 +109,19 @@ namespace SekaiGacha
             UnloadSingle(ref faceBundle);
             UnloadSingle(ref accessoryBundle);
             UnloadSingle(ref accessoryColorBundle);
+            UnloadSingle(ref donorHairBundle);
+            hairFitDeltaBytes = null;
+            DestroyTexture(ref donorHairPosXMainTex);
+            DestroyTexture(ref donorHairPosXShadowTex);
+        }
+
+        static void DestroyTexture(ref Texture2D tex)
+        {
+            if (tex != null)
+            {
+                UnityEngine.Object.Destroy(tex);
+                tex = null;
+            }
         }
 
         public void ReleaseRuntimeMaterials()
@@ -119,16 +164,18 @@ namespace SekaiGacha
             UnloadBundles();
             Debug.Log("GACHA_COSTUME_LOAD_START char=" + spec.CharacterId + " unit=" + spec.Unit);
 
-            AssetBundle loadedBody = null, loadedBodyColor = null, loadedFace = null, loadedAcc = null, loadedAccColor = null;
+            AssetBundle loadedBody = null, loadedBodyColor = null, loadedFace = null, loadedAcc = null, loadedAccColor = null, loadedDonorHair = null;
+            byte[] loadedFitDelta = null;
+            Texture2D loadedPosXMain = null, loadedPosXShadow = null;
 
             yield return DownloadBundle(spec.BodyUrl, "body", b => loadedBody = b);
-            if (loadedBody == null) { LastError = LastError ?? "body bundle 加载失败"; CleanupTemp(loadedBody, loadedBodyColor, loadedFace, loadedAcc, loadedAccColor); yield break; }
+            if (loadedBody == null) { LastError = LastError ?? "body bundle 加载失败"; CleanupTemp(loadedBody, loadedBodyColor, loadedFace, loadedAcc, loadedAccColor, loadedDonorHair); yield break; }
 
             if (!string.IsNullOrEmpty(spec.BodyColorUrl))
                 yield return DownloadBundle(spec.BodyColorUrl, "bodyColor", b => loadedBodyColor = b);
 
             yield return DownloadBundle(spec.FaceUrl, "face", b => loadedFace = b);
-            if (loadedFace == null) { LastError = LastError ?? "face bundle 加载失败"; CleanupTemp(loadedBody, loadedBodyColor, loadedFace, loadedAcc, loadedAccColor); yield break; }
+            if (loadedFace == null) { LastError = LastError ?? "face bundle 加载失败"; CleanupTemp(loadedBody, loadedBodyColor, loadedFace, loadedAcc, loadedAccColor, loadedDonorHair); yield break; }
 
             if (!string.IsNullOrEmpty(spec.AccessoryUrl))
             {
@@ -137,13 +184,89 @@ namespace SekaiGacha
                     yield return DownloadBundle(spec.AccessoryColorUrl, "accessoryColor", b => loadedAccColor = b);
             }
 
+            if (spec.HasDonorHair)
+            {
+                yield return DownloadBundle(spec.DonorHairUrl, "donorHair", b => loadedDonorHair = b);
+                if (loadedDonorHair == null)
+                {
+                    LastError = LastError ?? "donorHair bundle 加载失败";
+                    CleanupTemp(loadedBody, loadedBodyColor, loadedFace, loadedAcc, loadedAccColor, loadedDonorHair);
+                    yield break;
+                }
+                if (!string.IsNullOrEmpty(spec.HairFitDeltaUrl))
+                    yield return DownloadBytes(spec.HairFitDeltaUrl, "hairFitDelta", d => loadedFitDelta = d);
+                if (!string.IsNullOrEmpty(spec.DonorHairPosXMainUrl))
+                    yield return DownloadPngTexture(spec.DonorHairPosXMainUrl, "donorHairPosXMain", t => loadedPosXMain = t);
+                if (!string.IsNullOrEmpty(spec.DonorHairPosXShadowUrl))
+                    yield return DownloadPngTexture(spec.DonorHairPosXShadowUrl, "donorHairPosXShadow", t => loadedPosXShadow = t);
+            }
+
             bodyBundle = loadedBody;
             bodyColorBundle = loadedBodyColor;
             faceBundle = loadedFace;
             accessoryBundle = loadedAcc;
             accessoryColorBundle = loadedAccColor;
+            donorHairBundle = loadedDonorHair;
+            hairFitDeltaBytes = loadedFitDelta;
+            donorHairPosXMainTex = loadedPosXMain;
+            donorHairPosXShadowTex = loadedPosXShadow;
             loadedBundleKey = spec.BundleCacheKey;
-            Debug.Log("GACHA_COSTUME_LOAD_OK char=" + spec.CharacterId + " acc=" + (accessoryBundle != null));
+            Debug.Log("GACHA_COSTUME_LOAD_OK char=" + spec.CharacterId + " acc=" + (accessoryBundle != null) + " donorHair=" + (donorHairBundle != null));
+        }
+
+        IEnumerator DownloadBytes(string url, string label, Action<byte[]> onLoaded)
+        {
+            if (string.IsNullOrEmpty(url)) { onLoaded(null); yield break; }
+            using (var req = UnityWebRequest.Get(url))
+            {
+                req.timeout = 120;
+                yield return req.SendWebRequest();
+                if (req.result != UnityWebRequest.Result.Success)
+                {
+                    Debug.LogWarning($"GACHA_COSTUME_BYTES_ERR part={label} code={req.responseCode} err={req.error}");
+                    onLoaded(null);
+                    yield break;
+                }
+                byte[] data = req.downloadHandler.data;
+                Debug.Log($"GACHA_COSTUME_BYTES_OK part={label} bytes={(data != null ? data.Length : 0)}");
+                onLoaded(data);
+            }
+        }
+
+        IEnumerator DownloadPngTexture(string url, string label, Action<Texture2D> onLoaded)
+        {
+            if (string.IsNullOrEmpty(url)) { onLoaded(null); yield break; }
+            using (var req = UnityWebRequest.Get(url))
+            {
+                req.timeout = 120;
+                yield return req.SendWebRequest();
+                if (req.result != UnityWebRequest.Result.Success)
+                {
+                    Debug.LogWarning($"GACHA_COSTUME_TEX_ERR part={label} code={req.responseCode} err={req.error}");
+                    onLoaded(null);
+                    yield break;
+                }
+                byte[] data = req.downloadHandler.data;
+                if (data == null || data.Length == 0)
+                {
+                    onLoaded(null);
+                    yield break;
+                }
+                var tex = new Texture2D(2, 2, TextureFormat.RGBA32, true, false);
+                tex.name = label;
+                if (!ImageConversion.LoadImage(tex, data, false))
+                {
+                    UnityEngine.Object.Destroy(tex);
+                    Debug.LogWarning($"GACHA_COSTUME_TEX_DECODE_FAIL part={label}");
+                    onLoaded(null);
+                    yield break;
+                }
+                tex.wrapMode = TextureWrapMode.Repeat;
+                tex.filterMode = FilterMode.Bilinear;
+                tex.Apply(true, true);
+                Debug.Log($"GACHA_COSTUME_TEX_OK part={label} size={tex.width}x{tex.height}");
+                onLoaded(tex);
+            }
         }
 
         static void CleanupTemp(params AssetBundle[] bundles)
@@ -232,6 +355,8 @@ namespace SekaiGacha
 
             GameObject newBody = null;
             GameObject tempFace = null;
+            GameObject tempDonorFace = null;
+            ActiveHairRuntime = null;
             try
             {
                 newBody = UnityEngine.Object.Instantiate(bodyPrefab, characterContainer, false);
@@ -248,8 +373,39 @@ namespace SekaiGacha
                 CloneAndRebindMaterials(tempFace, resources, clonedMap);
 
                 var bodyRenderer = FindPrimaryBodyRenderer(newBody);
-                var faceRenderers = tempFace.GetComponentsInChildren<SkinnedMeshRenderer>(true);
-                var faceMain = faceRenderers.FirstOrDefault(r => r.name == "Face") ?? faceRenderers.FirstOrDefault();
+                SkinnedMeshRenderer[] faceRenderers;
+                SkinnedMeshRenderer faceMain;
+
+                if (spec.HasDonorHair && donorHairBundle != null)
+                {
+                    var donorFacePrefab = LoadPrefab(donorHairBundle, new[] { "face" }, skipNames: null);
+                    if (donorFacePrefab == null)
+                        throw new InvalidOperationException("供体发型 bundle 缺少 face prefab");
+
+                    tempDonorFace = UnityEngine.Object.Instantiate(donorFacePrefab, characterContainer, false);
+                    tempDonorFace.name = "__temp_donor_face__";
+                    CloneAndRebindMaterials(tempDonorFace, resources, clonedMap);
+
+                    faceRenderers = GachaHairSwapper.GraftDonorHair(
+                        tempFace,
+                        tempDonorFace,
+                        newBody,
+                        hairFitDeltaBytes,
+                        donorHairPosXMainTex,
+                        donorHairPosXShadowTex,
+                        spec.StripDonorAcc,
+                        spec.HairTweaks,
+                        runtimeClonedMaterials,
+                        out faceMain,
+                        out var hairRuntime);
+                    ActiveHairRuntime = hairRuntime;
+                }
+                else
+                {
+                    faceRenderers = tempFace.GetComponentsInChildren<SkinnedMeshRenderer>(true);
+                    faceMain = faceRenderers.FirstOrDefault(r => r.name == "Face") ?? faceRenderers.FirstOrDefault();
+                }
+
                 if (!bodyRenderer || !faceMain)
                 {
                     throw new InvalidOperationException($"缺少 SkinnedMeshRenderer: body={bodyRenderer != null}, face={faceMain != null}");
@@ -306,6 +462,14 @@ namespace SekaiGacha
                 UnityEngine.Object.Destroy(tempFace);
                 tempFace = null;
 
+                if (tempDonorFace != null)
+                {
+                    tempDonorFace.SetActive(false);
+                    tempDonorFace.transform.SetParent(null);
+                    UnityEngine.Object.Destroy(tempDonorFace);
+                    tempDonorFace = null;
+                }
+
                 // 配置 CharacterModel（角色材质、肤色、眼睛/头发阴影、SpringBone、身高）
                 var characterModel = newBody.GetComponent<CharacterModel>() ?? newBody.AddComponent<CharacterModel>();
                 var dirLight = mainRoot.GetComponentInChildren<SekaiDirectionalLight>(true);
@@ -336,6 +500,8 @@ namespace SekaiGacha
             {
                 LastError = "角色拼装异常: " + ex.Message;
                 Debug.LogException(ex);
+                ActiveHairRuntime = null;
+                if (tempDonorFace) { tempDonorFace.SetActive(false); tempDonorFace.transform.SetParent(null); UnityEngine.Object.Destroy(tempDonorFace); }
                 if (tempFace) { tempFace.SetActive(false); tempFace.transform.SetParent(null); UnityEngine.Object.Destroy(tempFace); }
                 if (newBody) { newBody.SetActive(false); newBody.transform.SetParent(null); UnityEngine.Object.Destroy(newBody); }
                 return false;

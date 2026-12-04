@@ -70,6 +70,11 @@ namespace SekaiGacha
         GachaCostumeLoader costumeLoader;
         GachaCostumeSpec activeCostume;
         string appliedCostumeKey = "";
+        GachaStudioCamera studioCamera;
+        bool studioActive;
+        bool studioPaused;
+        bool studioShowEffects;
+        public bool StudioActive => studioActive;
         // 宿主所在的服务器（jp / en / tw / cn / kr）。日服字体 FOT-RodinNTLGPro-EB 几乎没有简体字和韩文；
         // 台服客户端在这个字体的位置换成了思源黑体 SC Bold，所以 tw、cn、kr 的卡名和台词改用它的常用字子集
         // SekaiGacha CJK（tools/make-cjk-font.py），第一次用到时从 StreamingAssets 下载。
@@ -116,6 +121,7 @@ namespace SekaiGacha
             fallbackCamera.gameObject.AddComponent<AudioListener>();
             CreateStageUi();
             Audio = gameObject.AddComponent<GachaAudio>();
+            studioCamera = gameObject.AddComponent<GachaStudioCamera>();
             gameObject.AddComponent<GachaEmbed>();
             Assets = new GachaResources();
             Bucket = new GachaAssetBucket(this);
@@ -236,6 +242,207 @@ namespace SekaiGacha
             if (!string.IsNullOrEmpty(appliedCostumeKey)) stageFresh = false;
             Debug.Log("GACHA_COSTUME_CLEARED");
         }
+        public void ApplyHairTweaks(GachaHairTweaks tweaks)
+        {
+            if (activeCostume != null) activeCostume.HairTweaks = tweaks;
+            costumeLoader?.ApplyHairTweaks(tweaks);
+        }
+        public void EnterStudioPreview(string cameraPreset = null, bool? paused = null, bool? turntable = null, bool? showEffects = null, bool forceReload = false)
+        {
+            if (!CanPlay) return;
+            Error = null;
+            StartCoroutine(Guard(EnterStudioCoroutine(cameraPreset, paused, turntable, showEffects, forceReload)));
+        }
+        public void ExitStudioPreview(bool returnToIdle = true)
+        {
+            if (!studioActive) return;
+            studioActive = false;
+            studioPaused = false;
+            studioCamera?.Deactivate();
+            if (main)
+            {
+                var director = main.transform.Find("Timeline")?.GetComponent<PlayableDirector>();
+                if (director)
+                {
+                    SetDirectorSpeed(director, 1.0);
+                    director.Stop();
+                }
+                SetCameras(main, false);
+                main.SetActive(false);
+                stageFresh = false;
+            }
+            if (returnToIdle)
+            {
+                if (fallbackCamera) fallbackCamera.enabled = true;
+                if (Ready && !busy) Phase = "就绪";
+            }
+            Debug.Log("GACHA_STUDIO_EXIT");
+        }
+        public void SetStudioCamera(string preset)
+        {
+            if (studioActive && studioCamera != null && !string.IsNullOrEmpty(preset))
+                studioCamera.ApplyPreset(preset, instant: false);
+        }
+        public void SetStudioOrbit(float? yaw, float? pitch, float? distance, bool instant = false)
+        {
+            if (studioActive && studioCamera != null)
+                studioCamera.SetOrbit(yaw, pitch, distance, instant);
+        }
+        public void SetStudioPaused(bool paused)
+        {
+            studioPaused = paused;
+            if (studioActive && CurrentDirector != null)
+                SetDirectorSpeed(CurrentDirector, paused ? 0.0 : 1.0);
+        }
+        public void SetStudioTurntable(bool enabled)
+        {
+            if (studioCamera != null) studioCamera.Turntable = enabled;
+        }
+        public void SetStudioShowEffects(bool show)
+        {
+            studioShowEffects = show;
+            if (studioActive && main != null) ApplyStudioSceneVisibility(main, show);
+        }
+        static void SetDirectorSpeed(PlayableDirector director, double speed)
+        {
+            if (director == null) return;
+            var graph = director.playableGraph;
+            if (!graph.IsValid()) return;
+            int count = graph.GetRootPlayableCount();
+            for (int i = 0; i < count; i++)
+            {
+                graph.GetRootPlayable(i).SetSpeed(speed);
+            }
+        }
+        static void ApplyStudioSceneVisibility(GameObject root, bool showEffects)
+        {
+            var effectRoot = root.transform.Find("Effect");
+            if (effectRoot) effectRoot.gameObject.SetActive(showEffects);
+            var gatyaRoot = root.transform.Find("gatya/root");
+            if (gatyaRoot) gatyaRoot.gameObject.SetActive(showEffects);
+        }
+        static Transform FindDeepTransform(Transform root, string targetName)
+        {
+            if (root == null || string.IsNullOrEmpty(targetName)) return null;
+            if (root.name == targetName) return root;
+            for (int i = 0; i < root.childCount; i++)
+            {
+                var found = FindDeepTransform(root.GetChild(i), targetName);
+                if (found != null) return found;
+            }
+            return null;
+        }
+        void SetupStudioStage(GameObject root)
+        {
+            for (int i = 0; i < prizeSlots.Count; i++)
+            {
+                for (int v = 0; v < prizeSlots[i].Length; v++) prizeSlots[i][v].SetActive(false);
+            }
+            var director = root.transform.Find("Timeline").GetComponent<PlayableDirector>();
+            var effectRoot = root.transform.Find("Effect");
+            if (effectRoot)
+            {
+                foreach (Transform child in effectRoot) child.gameObject.SetActive(false);
+            }
+            var omoiObj = effectRoot ? effectRoot.Find("eff_9200_omoi_r04")?.gameObject : null;
+            foreach (var track in ((TimelineAsset)director.playableAsset).GetOutputTracks())
+            {
+                if (omoiObj != null && track.name == "OmoiEffect") director.SetGenericBinding(track, omoiObj);
+                if (omoiObj != null && track.name == "OmoiAnimation") director.SetGenericBinding(track, omoiObj.GetComponent<Animator>());
+                if (track.name == "Light")
+                    foreach (var clip in track.GetClips())
+                        if (clip.displayName == "gatya_light" && clip.asset is AnimationPlayableAsset animation)
+                            animation.clip = Assets.Get<AnimationClip>("live_pv/sp/gacha/timeline", "gatya_light_9100_p");
+            }
+            var sphere = root.transform.Find("Stage/stage/stage_9200/Root/stage_9200/pSphere1");
+            if (sphere) sphere.GetComponent<Renderer>().material.mainTexture = Assets.Get<Texture>("live_pv/sp/gacha/model/stage", "stage_tex_02");
+            ApplyStudioSceneVisibility(root, studioShowEffects);
+        }
+        IEnumerator EnterStudioCoroutine(string cameraPreset, bool? paused, bool? turntable, bool? showEffects, bool forceReload)
+        {
+            bool wasStudio = studioActive;
+            busy = true;
+            Phase = "加载";
+            ExitReveal();
+            ShowStage(false);
+            Audio.StopBgm();
+            Audio.StopSe();
+            if (!wasStudio && fallbackCamera) fallbackCamera.enabled = true;
+
+            if (activeCostume != null && activeCostume.IsValid)
+            {
+                if (!costumeLoader.IsLoadedFor(activeCostume))
+                {
+                    if (studioActive) studioCamera.Deactivate();
+                    if (main) { Destroy(main); main = null; yield return null; }
+                    stageFresh = false;
+                    yield return costumeLoader.EnsureLoaded(activeCostume);
+                    if (!string.IsNullOrEmpty(costumeLoader.LastError))
+                        Debug.LogError("GACHA_COSTUME_FALLBACK_DEFAULT " + costumeLoader.LastError);
+                }
+            }
+            else if (costumeLoader != null)
+            {
+                if (main && !string.IsNullOrEmpty(appliedCostumeKey))
+                {
+                    if (studioActive) studioCamera.Deactivate();
+                    Destroy(main); main = null; stageFresh = false; yield return null;
+                }
+                costumeLoader.UnloadBundles();
+            }
+
+            string desiredKey = (activeCostume != null && activeCostume.IsValid) ? activeCostume.SpecKey : "";
+            bool needRebuild = main == null || forceReload || desiredKey != appliedCostumeKey || (!wasStudio && !stageFresh);
+            if (needRebuild)
+            {
+                if (studioActive) studioCamera.Deactivate();
+                CreateStage();
+                stageFresh = false;
+                yield return Resources.UnloadUnusedAssets();
+            }
+
+            if (showEffects.HasValue) studioShowEffects = showEffects.Value;
+            SetupStudioStage(main);
+            if (fallbackCamera) fallbackCamera.enabled = false;
+            main.SetActive(true);
+            SetCameras(main, true);
+
+            var director = main.transform.Find("Timeline").GetComponent<PlayableDirector>();
+            CurrentDirector = director;
+            var loopWait = director.GetComponent<CP.Timeline.LoopWaitTimeline>();
+            if (loopWait) loopWait.Trigger = false;
+
+            if (needRebuild || director.state != PlayState.Playing)
+            {
+                director.Stop();
+                director.extrapolationMode = DirectorWrapMode.Hold;
+                director.time = 0;
+                director.Play();
+                director.Evaluate();
+            }
+
+            // 等待一帧让 Timeline 相机与 CharacterModel/SpringBone 完成首帧位置求值
+            yield return null;
+
+            var postEffect = main.GetComponentInChildren<Sekai.Core.Graphics.PostEffectV2>(true);
+            var cam = (postEffect != null ? postEffect.GetComponent<Camera>() : null) ?? main.GetComponentInChildren<Camera>(true);
+            Transform bodyNode = main.transform.Find("Character/body");
+            Transform headNode = FindDeepTransform(bodyNode, "Head");
+            Transform hipNode = FindDeepTransform(bodyNode, "Hip");
+            bool preserveAngle = wasStudio && string.IsNullOrEmpty(cameraPreset);
+            studioCamera.Activate(cam, headNode, hipNode, preserveAngle);
+            if (!string.IsNullOrEmpty(cameraPreset))
+                studioCamera.ApplyPreset(cameraPreset, instant: !wasStudio);
+
+            if (turntable.HasValue) studioCamera.Turntable = turntable.Value;
+            if (paused.HasValue) studioPaused = paused.Value;
+            SetDirectorSpeed(director, studioPaused ? 0.0 : 1.0);
+
+            studioActive = true;
+            Phase = "检视";
+            busy = false;
+            Debug.Log("GACHA_STUDIO_READY preset=" + (cameraPreset ?? "(keep)") + " rebuilt=" + needRebuild);
+        }
         static AnimationCurve CopyCurve(AnimationCurve curve) =>
             curve == null ? null : new AnimationCurve(curve.keys) { preWrapMode = curve.preWrapMode, postWrapMode = curve.postWrapMode };
         static bool UsesCjkFont(string region) => region == "tw" || region == "cn" || region == "kr";
@@ -309,6 +516,7 @@ namespace SekaiGacha
             if (!CanPlay) throw new InvalidOperationException("演出正在进行");
             if (draw == null || draw.Length < 1 || draw.Length > 10 || draw.Any(card => card.Id == null))
                 throw new ArgumentException("需要 1 至 10 个有效卡牌资源名", nameof(draw));
+            if (studioActive) ExitStudioPreview(returnToIdle: false);
             currentCards = (GachaCard[])draw.Clone();
             textRegion = region ?? "jp";
             CurrentResults = currentCards.Select(card => card.Id).ToArray();
@@ -437,6 +645,8 @@ namespace SekaiGacha
                 catch (Exception error)
                 {
                     Error = error.ToString();
+                    studioActive = false;
+                    studioCamera?.Deactivate();
                     ShowStage(false);
                     Audio?.StopBgm();
                     Phase = "失败";
@@ -791,6 +1001,7 @@ namespace SekaiGacha
         // 跳过按钮压在 ScreenClickArea 之上，按在它上面不算点画面。
         void HandleInput()
         {
+            if (studioActive) return;
             Vector2 point = Input.mousePosition;
             if (Input.GetMouseButtonDown(0) && stageShown)
             {
@@ -881,8 +1092,12 @@ namespace SekaiGacha
             skipPressed = true;
             Debug.Log("GACHA_SKIP");
         }
-        // 宿主专用：立即结束，停在最后一张卡的末尾展示段。
-        public void Finish() { if (busy) finishRequested = true; }
+        // 宿主专用：立即结束，停在最后一张卡的末尾展示段（或退出 360° 动态检视）。
+        public void Finish()
+        {
+            if (studioActive) { ExitStudioPreview(returnToIdle: true); return; }
+            if (busy) finishRequested = true;
+        }
         // 原版 GachaDisplayState.IsEnableSkip。
         static bool IsEnableSkip(GachaCard card) => !(GachaCard.IsTopRarity(card.Rarity) || (card.Rarity == GachaRarity.Rarity3 && NewCard));
         static void SetCameras(GameObject root, bool enabled)

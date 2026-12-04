@@ -28,6 +28,7 @@ namespace SekaiGacha
         GachaCard[] pending;
         string pendingRegion;
         string pendingAssetSource;
+        JObject pendingStudio;
         string reported;
 
         void Awake() { app = GetComponent<GachaApp>(); }
@@ -45,7 +46,14 @@ namespace SekaiGacha
                 pending = null;
                 pendingRegion = null;
                 pendingAssetSource = null;
+                pendingStudio = null;
                 Play(cards, region, assetSource);
+            }
+            else if (pendingStudio != null && app.CanPlay)
+            {
+                var studioMsg = pendingStudio;
+                pendingStudio = null;
+                HandleStudio(studioMsg);
             }
             Report();
         }
@@ -86,6 +94,18 @@ namespace SekaiGacha
                     break;
                 case Prefix + "mute":
                     app.Audio.Muted = message["muted"]?.Type != JTokenType.Boolean || (bool)message["muted"];
+                    break;
+                case Prefix + "studio":
+                    if (message["costume"] != null && message["costume"].Type != JTokenType.Null)
+                    {
+                        if (!TryReadCostume(message["costume"], out var studioCostume, out string scErr)) { Reject("invalid_costume", scErr); break; }
+                        ApplyCostume(studioCostume);
+                    }
+                    if (!app.Ready && app.Phase != "失败") { pendingStudio = (JObject)message.DeepClone(); }
+                    else HandleStudio(message);
+                    break;
+                case Prefix + "hair-tweak":
+                    app.ApplyHairTweaks(ReadHairTweaks(message));
                     break;
                 default:
                     Reject("invalid_message", "未知消息 " + message["type"]);
@@ -222,6 +242,14 @@ namespace SekaiGacha
                 stripExtra = (bool)obj["stripExtraCurves"];
             }
 
+            bool stripDonorAcc = true;
+            if (obj["stripDonorAcc"] != null && obj["stripDonorAcc"].Type == JTokenType.Boolean)
+            {
+                stripDonorAcc = (bool)obj["stripDonorAcc"];
+            }
+
+            var tweaks = ReadHairTweaks(obj["hairTweaks"] as JObject);
+
             spec = new GachaCostumeSpec
             {
                 CharacterId = charId,
@@ -235,9 +263,75 @@ namespace SekaiGacha
                 FaceUrl = faceUrl,
                 AccessoryUrl = (string)urls["accessory"] ?? "",
                 AccessoryColorUrl = (string)urls["accessoryColor"] ?? "",
+                DonorHairUrl = (string)urls["donorHair"] ?? "",
+                HairFitDeltaUrl = (string)urls["hairFitDelta"] ?? "",
+                DonorHairPosXMainUrl = (string)urls["donorHairPosXMain"] ?? "",
+                DonorHairPosXShadowUrl = (string)urls["donorHairPosXShadow"] ?? "",
                 StripExtraCurves = stripExtra,
+                StripDonorAcc = stripDonorAcc,
+                HairTweaks = tweaks,
             };
             return true;
+        }
+
+        static GachaHairTweaks ReadHairTweaks(JObject obj)
+        {
+            var t = GachaHairTweaks.Default;
+            if (obj == null) return t;
+            t.FitBlend = ReadFloat(obj["fitBlend"], t.FitBlend);
+            t.ScaleX = ReadFloat(obj["scaleX"], t.ScaleX);
+            t.ScaleY = ReadFloat(obj["scaleY"], t.ScaleY);
+            t.ScaleZ = ReadFloat(obj["scaleZ"], t.ScaleZ);
+            t.OffsetYMm = ReadFloat(obj["offsetYMm"], t.OffsetYMm);
+            t.OffsetZMm = ReadFloat(obj["offsetZMm"], t.OffsetZMm);
+            return t;
+        }
+
+        static float ReadFloat(JToken token, float fallback)
+        {
+            if (token != null && (token.Type == JTokenType.Float || token.Type == JTokenType.Integer))
+                return (float)token;
+            return fallback;
+        }
+
+        void HandleStudio(JObject message)
+        {
+            bool? active = message["active"]?.Type == JTokenType.Boolean ? (bool?)message["active"] : null;
+            string cameraPreset = message["camera"]?.Type == JTokenType.String ? (string)message["camera"] : null;
+            bool? paused = message["paused"]?.Type == JTokenType.Boolean ? (bool?)message["paused"] : null;
+            bool? turntable = message["turntable"]?.Type == JTokenType.Boolean ? (bool?)message["turntable"] : null;
+            bool? showEffects = message["showEffects"]?.Type == JTokenType.Boolean ? (bool?)message["showEffects"] : null;
+            bool forceReload = message["reload"]?.Type == JTokenType.Boolean && (bool)message["reload"];
+
+            if (active == false)
+            {
+                app.ExitStudioPreview(returnToIdle: true);
+                return;
+            }
+
+            if (active == true || !app.StudioActive)
+            {
+                if (!app.CanPlay) { Reject("busy", "演出正在进行"); return; }
+                app.EnterStudioPreview(cameraPreset, paused, turntable, showEffects, forceReload);
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(cameraPreset)) app.SetStudioCamera(cameraPreset);
+            float? yaw = ReadOptionalFloat(message["yaw"]);
+            float? pitch = ReadOptionalFloat(message["pitch"]);
+            float? dist = ReadOptionalFloat(message["distance"]);
+            bool instant = message["instant"]?.Type == JTokenType.Boolean && (bool)message["instant"];
+            if (yaw.HasValue || pitch.HasValue || dist.HasValue) app.SetStudioOrbit(yaw, pitch, dist, instant);
+            if (paused.HasValue) app.SetStudioPaused(paused.Value);
+            if (turntable.HasValue) app.SetStudioTurntable(turntable.Value);
+            if (showEffects.HasValue) app.SetStudioShowEffects(showEffects.Value);
+        }
+
+        static float? ReadOptionalFloat(JToken token)
+        {
+            if (token != null && (token.Type == JTokenType.Float || token.Type == JTokenType.Integer))
+                return (float)token;
+            return null;
         }
 
         void ApplyCostume(GachaCostumeSpec spec)
@@ -282,6 +376,7 @@ namespace SekaiGacha
                 case "加载": return app.Ready ? "loading" : "booting";
                 case "等待点击": return "tap";
                 case "3D演出": return "intro";
+                case "检视": return "studio";
                 case "揭卡": return "reveal";
                 case "完成": return "complete";
                 case "失败": return "error";
