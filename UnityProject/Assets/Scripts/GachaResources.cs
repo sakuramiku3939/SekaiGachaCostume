@@ -50,6 +50,13 @@ namespace SekaiGacha
                 if (renderer is ParticleSystemRenderer particle) Rebind(particle.trailMaterial);
             }
         }
+        public Shader FindShader(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return null;
+            if (shaders.TryGetValue(name, out var shader) && shader && shader.isSupported) return shader;
+            var fallback = Shader.Find(name);
+            return fallback && fallback.isSupported ? fallback : null;
+        }
         public void Rebind(Material material)
         {
             if (!material || !material.shader) return;

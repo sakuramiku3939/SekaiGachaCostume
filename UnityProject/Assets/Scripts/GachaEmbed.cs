@@ -61,9 +61,18 @@ namespace SekaiGacha
                     if (!TryReadCards(message["cards"], out var cards, out string problem)) { Reject("invalid_cards", problem); break; }
                     if (!TryReadRegion(message["region"], out string region)) { Reject("invalid_message", "region 无效"); break; }
                     if (!TryReadAssetSource(message["assetSource"], out string assetSource)) { Reject("invalid_message", "assetSource 无效"); break; }
+                    if (message["costume"] != null && message["costume"].Type != JTokenType.Null)
+                    {
+                        if (!TryReadCostume(message["costume"], out var inlineCostume, out string cErr)) { Reject("invalid_costume", cErr); break; }
+                        ApplyCostume(inlineCostume);
+                    }
                     // 引擎还在启动时先记下，就绪后再播。
                     if (!app.Ready && app.Phase != "失败") { pending = cards; pendingRegion = region; pendingAssetSource = assetSource; }
                     else Play(cards, region, assetSource);
+                    break;
+                case Prefix + "costume":
+                    if (!TryReadCostume(message, out var costumeSpec, out string costumeErr)) { Reject("invalid_costume", costumeErr); break; }
+                    ApplyCostume(costumeSpec);
                     break;
                 case Prefix + "config":
                     if (!TryReadAssetSource(message["assetSource"], out string configAssetSource)) { Reject("invalid_message", "assetSource 无效"); break; }
@@ -145,6 +154,96 @@ namespace SekaiGacha
             if (token.Type != JTokenType.String) return false;
             text = (string)token;
             return GachaCard.IsValidText(text);
+        }
+
+        static bool TryReadCostume(JToken token, out GachaCostumeSpec spec, out string problem)
+        {
+            spec = null;
+            problem = null;
+            if (!(token is JObject obj))
+            {
+                problem = "costume 必须是 JSON 对象";
+                return false;
+            }
+            if (obj["enabled"] != null && obj["enabled"].Type == JTokenType.Boolean && !(bool)obj["enabled"])
+            {
+                spec = null;
+                return true;
+            }
+            var urls = obj["bundleUrls"] as JObject;
+            if (urls == null)
+            {
+                spec = null;
+                return true;
+            }
+            string bodyUrl = (string)urls["body"] ?? "";
+            string faceUrl = (string)urls["face"] ?? "";
+            if (string.IsNullOrEmpty(bodyUrl) || string.IsNullOrEmpty(faceUrl))
+            {
+                spec = null;
+                return true;
+            }
+
+            Color[] skinColors = null;
+            if (obj["skinColors"] is JArray skinArr && skinArr.Count >= 3)
+            {
+                var parsed = new Color[3];
+                bool allOk = true;
+                for (int i = 0; i < 3; i++)
+                {
+                    string hex = (string)skinArr[i] ?? "";
+                    if (!hex.StartsWith("#", StringComparison.Ordinal)) hex = "#" + hex;
+                    if (!UnityEngine.ColorUtility.TryParseHtmlString(hex, out parsed[i]))
+                    {
+                        allOk = false;
+                        break;
+                    }
+                }
+                if (allOk) skinColors = parsed;
+            }
+
+            float height = 1.58f;
+            if (obj["heightMeters"] != null && (obj["heightMeters"].Type == JTokenType.Float || obj["heightMeters"].Type == JTokenType.Integer))
+            {
+                float h = (float)obj["heightMeters"];
+                if (h >= 0.8f && h <= 2.5f) height = h;
+            }
+
+            int charId = 21;
+            if (obj["characterId"] != null && obj["characterId"].Type == JTokenType.Integer)
+            {
+                int cid = (int)obj["characterId"];
+                if (cid >= 1 && cid <= 99) charId = cid;
+            }
+
+            bool stripExtra = true;
+            if (obj["stripExtraCurves"] != null && obj["stripExtraCurves"].Type == JTokenType.Boolean)
+            {
+                stripExtra = (bool)obj["stripExtraCurves"];
+            }
+
+            spec = new GachaCostumeSpec
+            {
+                CharacterId = charId,
+                Unit = (string)obj["unit"] ?? "piapro",
+                HeightMeters = height,
+                SkinColors = skinColors,
+                FaceId = (string)obj["faceId"] ?? "",
+                AccessoryPart = (string)obj["accessoryPart"] ?? "Head",
+                BodyUrl = bodyUrl,
+                BodyColorUrl = (string)urls["bodyColor"] ?? "",
+                FaceUrl = faceUrl,
+                AccessoryUrl = (string)urls["accessory"] ?? "",
+                AccessoryColorUrl = (string)urls["accessoryColor"] ?? "",
+                StripExtraCurves = stripExtra,
+            };
+            return true;
+        }
+
+        void ApplyCostume(GachaCostumeSpec spec)
+        {
+            if (spec == null || !spec.IsValid) app.ClearCostume();
+            else app.SetCostume(spec);
         }
 
         void Play(GachaCard[] cards, string region, string assetSource)

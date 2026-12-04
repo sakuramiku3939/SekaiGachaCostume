@@ -559,6 +559,7 @@ public void SetupSpringBone()
 					}
 				}
 				springManager.UpdateBoneIsAnimatedStates(new List<string>());
+				springManager.UpdateForceProviders();
 				if (num2 + 1 >= array.Length)
 				{
 					break;
@@ -715,10 +716,16 @@ private static void SetOverlayStencil(Material material, CharacterStencilData da
 
 private void SetupCharacterSettings()
 		{
+			if (Face == null)
+			{
+				Debug.LogWarning("Face オブジェクトが存在しないため CharacterSettings をスキップします", gameObject);
+				return;
+			}
 			SkinnedMeshRenderer component = Face.GetComponent<SkinnedMeshRenderer>();
 			if (component == null)
 			{
 				Debug.LogError("Face に SkinnedMeshRenerer がアタッチされていません", gameObject);
+				return;
 			}
 			SekaiCharacterEye component2 = Face.GetComponent<SekaiCharacterEye>();
 			if (component2 == null)
@@ -733,6 +740,10 @@ private void SetupCharacterSettings()
 			{
 				Mesh sharedMesh = component.sharedMesh;
 				CharacterSettings characterSettings = Resources.Load<CharacterSettings>($"CharacterSettings/{CharacterDataId:D2}");
+				if (characterSettings == null)
+				{
+					characterSettings = Resources.Load<CharacterSettings>("CharacterSettings/21");
+				}
 				if (characterSettings != null)
 				{
 					component2.Setup(new BlendShapeIndexTable(characterSettings, sharedMesh), SetupType.Setup3DType.None);
@@ -746,7 +757,17 @@ private void SetupCharacterSettings()
 
 private void SetupHeadTransform()
 		{
-			headTransform = gameObject.GetComponentInChildren<SkinnedMeshRenderer>().rootBone.GetComponentsInChildren<Transform>(true).First(t => t.name == "Head");
+			foreach (var smr in gameObject.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+			{
+				if (smr.rootBone == null) continue;
+				var found = smr.rootBone.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "Head");
+				if (found != null)
+				{
+					headTransform = found;
+					return;
+				}
+			}
+			headTransform = gameObject.GetComponentsInChildren<Transform>(true).FirstOrDefault(t => t.name == "Head");
 		}
 
 public void SetupHairShadow(bool useHairShadow)
@@ -794,6 +815,10 @@ private void SetupSkin(Color defaultSkinColor, Color shadow1SkinColor, Color sha
 
 private void SetupFaceShadowAction()
 		{
+			if (headTransform == null || _directionalLightTransform == null || rendererBufferTable.Face == null)
+			{
+				return;
+			}
 			Vector3 up = headTransform.up;
 			float num2;
 			float num3;

@@ -66,6 +66,10 @@ namespace SekaiGacha
             new List<(TimelineClip, double, double, double, double, AnimationCurve, AnimationCurve)>();
         readonly List<(Marker marker, double time)> mainMarkers = new List<(Marker, double)>();
         readonly List<(TrackAsset track, bool muted)> mainTracks = new List<(TrackAsset, bool)>();
+        readonly List<(AnimationPlayableAsset playable, AnimationClip clip)> mainAnimClips = new List<(AnimationPlayableAsset, AnimationClip)>();
+        GachaCostumeLoader costumeLoader;
+        GachaCostumeSpec activeCostume;
+        string appliedCostumeKey = "";
         // 宿主所在的服务器（jp / en / tw / cn / kr）。日服字体 FOT-RodinNTLGPro-EB 几乎没有简体字和韩文；
         // 台服客户端在这个字体的位置换成了思源黑体 SC Bold，所以 tw、cn、kr 的卡名和台词改用它的常用字子集
         // SekaiGacha CJK（tools/make-cjk-font.py），第一次用到时从 StreamingAssets 下载。
@@ -115,6 +119,7 @@ namespace SekaiGacha
             gameObject.AddComponent<GachaEmbed>();
             Assets = new GachaResources();
             Bucket = new GachaAssetBucket(this);
+            costumeLoader = new GachaCostumeLoader();
             Debug.Log("GACHA_CLIENT " + GachaAssetBucket.UserAgent);
             StartCoroutine(Guard(Initialize()));
         }
@@ -193,7 +198,10 @@ namespace SekaiGacha
             {
                 mainTracks.Add((track, track.muted));
                 foreach (var clip in track.GetClips())
+                {
                     mainClips.Add((clip, clip.start, clip.duration, clip.blendInDuration, clip.blendOutDuration, CopyCurve(clip.mixInCurve), CopyCurve(clip.mixOutCurve)));
+                    if (clip.asset is AnimationPlayableAsset apa) mainAnimClips.Add((apa, apa.clip));
+                }
                 foreach (var marker in track.GetMarkers())
                     if (marker is Marker timed) mainMarkers.Add((timed, timed.time));
             }
@@ -202,6 +210,7 @@ namespace SekaiGacha
         void RestoreMainTimeline()
         {
             foreach (var (track, muted) in mainTracks) track.muted = muted;
+            foreach (var (playable, clip) in mainAnimClips) playable.clip = clip;
             foreach (var saved in mainClips)
             {
                 saved.clip.start = saved.start;
@@ -212,6 +221,20 @@ namespace SekaiGacha
                 saved.clip.mixOutCurve = CopyCurve(saved.mixOut);
             }
             foreach (var (marker, time) in mainMarkers) marker.time = time;
+        }
+        public void SetCostume(GachaCostumeSpec spec)
+        {
+            if (spec == null || !spec.IsValid) { ClearCostume(); return; }
+            string newKey = spec.SpecKey;
+            activeCostume = spec;
+            if (newKey != appliedCostumeKey) stageFresh = false;
+            Debug.Log("GACHA_COSTUME_SET char=" + spec.CharacterId + " unit=" + spec.Unit + " height=" + spec.HeightMeters.ToString("F2"));
+        }
+        public void ClearCostume()
+        {
+            activeCostume = null;
+            if (!string.IsNullOrEmpty(appliedCostumeKey)) stageFresh = false;
+            Debug.Log("GACHA_COSTUME_CLEARED");
         }
         static AnimationCurve CopyCurve(AnimationCurve curve) =>
             curve == null ? null : new AnimationCurve(curve.keys) { preWrapMode = curve.preWrapMode, postWrapMode = curve.postWrapMode };
@@ -302,6 +325,22 @@ namespace SekaiGacha
             Phase = "加载";
             // 收起上一次演出停留的画面，换上新实例（原版此时也是新进入演出画面）。
             fallbackCamera.enabled = true;
+            if (activeCostume != null && activeCostume.IsValid)
+            {
+                if (!costumeLoader.IsLoadedFor(activeCostume))
+                {
+                    if (main) { Destroy(main); main = null; yield return null; }
+                    stageFresh = false;
+                    yield return costumeLoader.EnsureLoaded(activeCostume);
+                    if (!string.IsNullOrEmpty(costumeLoader.LastError))
+                        Debug.LogError("GACHA_COSTUME_FALLBACK_DEFAULT " + costumeLoader.LastError);
+                }
+            }
+            else if (costumeLoader != null)
+            {
+                if (main && !string.IsNullOrEmpty(appliedCostumeKey)) { Destroy(main); main = null; stageFresh = false; yield return null; }
+                costumeLoader.UnloadBundles();
+            }
             if (!stageFresh) CreateStage();
             stageFresh = false;
             yield return LoadCards(currentCards);
@@ -438,8 +477,21 @@ namespace SekaiGacha
             }
             foreach (var track in timeline.GetOutputTracks())
                 if (track is CP.Timeline.LoopTrack) track.muted = false;
+            bool customApplied = false;
+            if (activeCostume != null && activeCostume.IsValid && costumeLoader != null && costumeLoader.IsLoadedFor(activeCostume))
+            {
+                customApplied = costumeLoader.ApplyToMainTimeline(root, activeCostume, Assets);
+                appliedCostumeKey = customApplied ? activeCostume.SpecKey : "";
+            }
+            else
+            {
+                appliedCostumeKey = "";
+            }
             SetupCameras(root);
-            foreach (var model in root.GetComponentsInChildren<Sekai.Core.CharacterModel>(true)) model.Setup(21, new Sekai.Live.CharacterSetupSignals(false), 1.58f, new Sekai.Scripts.Live.Common.CharacterLightData(root.GetComponentInChildren<Sekai.SekaiDirectionalLight>(true)), new Color[] { new Color32(254,246,236,255), new Color32(228,197,204,255), new Color32(204,152,163,255) });
+            if (!customApplied)
+            {
+                foreach (var model in root.GetComponentsInChildren<Sekai.Core.CharacterModel>(true)) model.Setup(21, new Sekai.Live.CharacterSetupSignals(false), 1.58f, new Sekai.Scripts.Live.Common.CharacterLightData(root.GetComponentInChildren<Sekai.SekaiDirectionalLight>(true)), new Color[] { new Color32(254,246,236,255), new Color32(228,197,204,255), new Color32(204,152,163,255) });
+            }
             foreach (var flare in root.GetComponentsInChildren<Sekai.Core.MeshFlareParaController>(true))
                 flare.Setup(root.GetComponentInChildren<Sekai.Core.Graphics.PostEffectV2>(true).GetComponent<Camera>(), Assets.Get<Sekai.Core.MeshFlareParaTexData>("live_pv/model/mesh_flare_para/textures/9200", "MeshFlareParaTexData").Texture2Ds);
             foreach (var signalTrack in root.GetComponentsInChildren<PlayableDirector>(true))
@@ -845,6 +897,7 @@ namespace SekaiGacha
             foreach (var effect in effects) if (effect) foreach (var director in effect.GetComponentsInChildren<PlayableDirector>(true)) director.Stop();
             if (main) Destroy(main);
             foreach (var effect in effects) if (effect) Destroy(effect);
+            costumeLoader?.Dispose();
             foreach (string id in cards.Keys.ToArray()) ReleaseCard(id);
             if (Instance == this) Instance = null;
         }

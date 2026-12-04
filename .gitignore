@@ -1,6 +1,15 @@
 /Cache/
 /Evidence/
 /Build/
+/build/
+/dist/
+/data/
+/.local_cache/
+/.venv/
+.env.local
+web_host/local_asset_provider.py
+*.alf
+*.ulf
 /UnityProject/[Ll]ibrary/
 /UnityProject/[Tt]emp/
 /UnityProject/[Oo]bj/
@@ -19,3 +28,5 @@
 *.local.*
 .DS_Store
 Thumbs.db
+__pycache__/
+*.pyc

@@ -44,6 +44,150 @@
     //
     // 浏览器只在用户与页面交互后允许播放声音；宿主需在 iframe 上委托 autoplay，或让用户先点击 iframe。
     (function () {
+      // 拦截 WebAudio 连接到 destination 的节点，先接入零开销原生 GainNode；
+      // 平时不创建 MediaStreamAudioDestinationNode，仅在开始录制时按需接入、停止时立刻断开，避免常驻音频管线开销。
+      (function installAudioRecorderTap() {
+        var tappedContexts = new Set();
+        var activeMixers = new Set();
+        var AudioNodeProto = typeof AudioNode !== "undefined" ? AudioNode.prototype : null;
+        if (AudioNodeProto && typeof AudioNodeProto.connect === "function" && !AudioNodeProto.__sekaiTapInstalled) {
+          var origConnect = AudioNodeProto.connect;
+          var origDisconnect = AudioNodeProto.disconnect;
+          AudioNodeProto.__sekaiTapInstalled = true;
+
+          function ensureContextTapGain(ctx) {
+            if (!ctx || typeof ctx.createGain !== "function") return null;
+            if (!ctx.__sekaiTapGain) {
+              try {
+                ctx.__sekaiTapGain = ctx.createGain();
+                ctx.__sekaiTapGain.gain.value = 1;
+                tappedContexts.add(ctx);
+                activeMixers.forEach(function (attachFn) {
+                  try { attachFn(ctx); } catch (e) {}
+                });
+              } catch (e) {
+                return null;
+              }
+            }
+            return ctx.__sekaiTapGain;
+          }
+
+          AudioNodeProto.connect = function (dest) {
+            var res = origConnect.apply(this, arguments);
+            try {
+              var ctx = this && this.context;
+              if (ctx && dest && dest === ctx.destination && this !== ctx.__sekaiTapGain) {
+                var tapGain = ensureContextTapGain(ctx);
+                if (tapGain) {
+                  var outIdx = arguments.length > 1 && typeof arguments[1] === "number" ? arguments[1] : 0;
+                  origConnect.call(this, tapGain, outIdx, 0);
+                }
+              }
+            } catch (e) {}
+            return res;
+          };
+
+          if (typeof origDisconnect === "function") {
+            AudioNodeProto.disconnect = function (dest) {
+              var res = origDisconnect.apply(this, arguments);
+              try {
+                var ctx = this && this.context;
+                if (ctx && dest && dest === ctx.destination && ctx.__sekaiTapGain) {
+                  origDisconnect.call(this, ctx.__sekaiTapGain);
+                }
+              } catch (e) {}
+              return res;
+            };
+          }
+        }
+
+        window.SekaiGachaRecorder = {
+          createCaptureStream: function (fps) {
+            var canvas = document.querySelector("#unity-canvas");
+            if (!canvas || typeof canvas.captureStream !== "function") {
+              throw new Error("当前浏览器不支持 canvas.captureStream");
+            }
+            var videoStream = canvas.captureStream(fps || 60);
+            var tracks = videoStream.getVideoTracks().slice();
+            var cleanupFns = [
+              function () {
+                videoStream.getTracks().forEach(function (t) {
+                  try { t.stop(); } catch (e) {}
+                });
+              }
+            ];
+
+            var AC = window.AudioContext || window.webkitAudioContext;
+            if (AC) {
+              var mixerCtx = null;
+              try {
+                mixerCtx = new AC({ sampleRate: 48000 });
+              } catch (e) {
+                mixerCtx = new AC();
+              }
+              if (mixerCtx.state === "suspended" && typeof mixerCtx.resume === "function") {
+                mixerCtx.resume().catch(function () {});
+              }
+              var mixerDest = mixerCtx.createMediaStreamDestination();
+              var bridged = new Set();
+              var detachFns = [];
+
+              // 零增益保活振荡器：确保静音片段期间音轨仍持续输出帧，避免音画漂移。
+              try {
+                var osc = mixerCtx.createOscillator();
+                var zeroGain = mixerCtx.createGain();
+                zeroGain.gain.value = 0;
+                osc.connect(zeroGain);
+                zeroGain.connect(mixerDest);
+                osc.start();
+                cleanupFns.push(function () {
+                  try { osc.stop(); } catch (e) {}
+                  try { osc.disconnect(); zeroGain.disconnect(); } catch (e) {}
+                });
+              } catch (e) {}
+
+              function attachCtx(ctx) {
+                if (!ctx || !ctx.__sekaiTapGain || bridged.has(ctx)) return;
+                if (typeof ctx.createMediaStreamDestination !== "function") return;
+                try {
+                  var perCtxDest = ctx.createMediaStreamDestination();
+                  ctx.__sekaiTapGain.connect(perCtxDest);
+                  var src = mixerCtx.createMediaStreamSource(perCtxDest.stream);
+                  src.connect(mixerDest);
+                  bridged.add(ctx);
+                  detachFns.push(function () {
+                    try { ctx.__sekaiTapGain.disconnect(perCtxDest); } catch (e) {}
+                    try { src.disconnect(); } catch (e) {}
+                    perCtxDest.stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+                  });
+                } catch (e) {}
+              }
+
+              tappedContexts.forEach(attachCtx);
+              activeMixers.add(attachCtx);
+              tracks = tracks.concat(mixerDest.stream.getAudioTracks());
+
+              cleanupFns.push(function () {
+                activeMixers.delete(attachCtx);
+                detachFns.forEach(function (fn) { try { fn(); } catch (e) {} });
+                mixerDest.stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+                try { mixerCtx.close(); } catch (e) {}
+              });
+            }
+
+            return {
+              stream: new MediaStream(tracks),
+              width: canvas.width,
+              height: canvas.height,
+              audioContexts: tappedContexts.size,
+              stop: function () {
+                cleanupFns.forEach(function (fn) { try { fn(); } catch (e) {} });
+              }
+            };
+          }
+        };
+      })();
+
       var PREFIX = "sekai-gacha:";
       var CACHE_NAME = "sekai-gacha-assets-v1";
       var CACHE_KEY_ORIGIN = "https://sekai-gacha.cache";
@@ -61,10 +205,43 @@
           if (embedded) window.parent.postMessage(message, "*");
         }
       };
+      if (embedded) {
+        var lastCriWarnAt = 0;
+        var suppressedCriWarns = 0;
+        ["log", "warn", "error"].forEach(function (level) {
+          var orig = console[level].bind(console);
+          console[level] = function () {
+            orig.apply(console, arguments);
+            try {
+              var text = Array.prototype.slice.call(arguments).map(function (a) { return String(a); }).join(" ");
+              // CRIWARE WebGL 音频调度抖动诊断警告频率极高，避免高频 postMessage 反而加剧主线程卡顿
+              if (level === "warn" && text.indexOf("CriNcAsr:") !== -1) {
+                suppressedCriWarns++;
+                var now = Date.now();
+                if (now - lastCriWarnAt < 15000) return;
+                lastCriWarnAt = now;
+                text = text + (suppressedCriWarns > 1 ? " (已折叠 " + suppressedCriWarns + " 条音频调度提示)" : "");
+                suppressedCriWarns = 0;
+              }
+              if (text.indexOf("GACHA_") !== -1 || level !== "log") {
+                window.SekaiGachaHost.post({ type: PREFIX + "log", level: level, text: text });
+              }
+            } catch (e) {}
+          };
+        });
+      }
       window.addEventListener("message", function (event) {
         if (event.source !== window.parent || !event.data || typeof event.data.type !== "string" || event.data.type.indexOf(PREFIX) !== 0) return;
         window.SekaiGachaHost.inbox.push(JSON.stringify(event.data));
       });
+      if (embedded) {
+        window.addEventListener("keydown", function (ev) {
+          if ((ev.key === "r" || ev.key === "R") && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+            ev.preventDefault();
+            window.SekaiGachaHost.post({ type: PREFIX + "hotkey", key: "r" });
+          }
+        });
+      }
       function report(type, payload) {
         var message = { type: PREFIX + type, v: 1 };
         for (var key in payload) message[key] = payload[key];
@@ -75,10 +252,12 @@
       var dataUrl = buildUrl + "/{{{ DATA_FILENAME }}}";
 
       // 构建按不可变版本目录发布，存储桶资源均带长缓存；引擎数据包、CJK 字体包和卡牌语音全部走 immutable，避免重复校验或重下。
+      // 本机 localhost / 127.0.0.1 调试时对 Build/*.data 禁用 IndexedDB immutable 缓存，便于替换新构建后立即生效。
+      var isLocalHost = window.location.hostname === "127.0.0.1" || window.location.hostname === "localhost";
       function cacheControl(url) {
         if (typeof url !== "string") return "no-store";
-        if (url === dataUrl) return "immutable";
-        if (/\/Build\/[^/?#]+\.data($|\?)/.test(url)) return "immutable";
+        if (url === dataUrl) return isLocalHost ? "no-store" : "immutable";
+        if (/\/Build\/[^/?#]+\.data($|\?)/.test(url)) return isLocalHost ? "no-store" : "immutable";
         if (/\.bundle($|\?)/.test(url)) return "immutable";
         if (/\/sound\/gacha\/get_voice\/[^/?#]+\/[^/?#]+\.mp3($|\?)/.test(url)) return "immutable";
         return "no-store";

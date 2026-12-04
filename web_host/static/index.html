@@ -1,0 +1,1547 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>SekaiGachaCostume · 本机抽卡换装控制台</title>
+  <style>
+    :root {
+      --bg: #0e1118;
+      --panel: #161b26;
+      --panel-2: #111622;
+      --border: #263042;
+      --text: #e9eef7;
+      --muted: #93a1b8;
+      --accent: #39c5bb;
+      --accent-2: #6ea8fe;
+      --gold: #f6c453;
+      --danger: #f46c6c;
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; height: 100%; background: var(--bg); color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans", sans-serif;
+    }
+    .layout { display: grid; grid-template-columns: 380px 1fr; height: 100vh; }
+    .sidebar {
+      background: var(--panel);
+      border-right: 1px solid var(--border);
+      padding: 14px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    h1 { margin: 0; font-size: 17px; display: flex; align-items: center; gap: 8px; }
+    .badge {
+      font-size: 11px; padding: 2px 7px; border-radius: 999px;
+      background: rgba(57,197,187,0.16); color: var(--accent);
+      border: 1px solid rgba(57,197,187,0.35);
+    }
+    .card {
+      background: rgba(255,255,255,0.025); border: 1px solid var(--border);
+      border-radius: 10px; padding: 11px; display: flex; flex-direction: column; gap: 9px;
+    }
+    .card h2 { margin: 0; font-size: 12px; color: var(--muted); font-weight: 600; letter-spacing: 0.3px; }
+    label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+    select, input[type="text"] {
+      width: 100%; background: #0f141e; color: var(--text);
+      border: 1px solid var(--border); border-radius: 7px; padding: 7px 9px; font-size: 13px;
+    }
+    .row { display: flex; gap: 8px; align-items: center; }
+    .row > * { flex: 1; }
+    button {
+      cursor: pointer; border: 1px solid transparent; border-radius: 8px;
+      padding: 8px 11px; font-size: 13px; font-weight: 600; transition: 0.15s;
+    }
+    button.primary { background: var(--accent); color: #091514; }
+    button.primary:hover:not(:disabled) { filter: brightness(1.08); }
+    button.secondary { background: #202838; color: var(--text); border-color: var(--border); }
+    button.secondary:hover:not(:disabled) { background: #2a3449; }
+    button.record-active {
+      background: #e04646; color: #fff; border-color: #ff7a7a;
+      box-shadow: 0 0 0 1px rgba(255,122,122,0.4), 0 0 16px rgba(224,70,70,0.35);
+    }
+    button.record-active:hover:not(:disabled) { background: #ee5555; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .rec-overlay {
+      position: absolute; top: 14px; left: 14px; z-index: 20;
+      display: none; align-items: center; gap: 10px;
+      padding: 6px 10px 6px 12px; border-radius: 999px;
+      background: rgba(14, 17, 24, 0.84); border: 1px solid rgba(244, 108, 108, 0.65);
+      backdrop-filter: blur(6px); color: #fff; font-size: 12px; font-weight: 600;
+      box-shadow: 0 6px 20px rgba(0,0,0,0.45);
+    }
+    .rec-overlay.show { display: flex; }
+    .rec-dot {
+      width: 9px; height: 9px; border-radius: 50%; background: #ff4d4f;
+      animation: recPulse 1s ease-in-out infinite;
+    }
+    @keyframes recPulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.35; transform: scale(0.85); }
+    }
+    .rec-stop-mini {
+      padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700;
+      background: #e04646; color: #fff; border: 0;
+    }
+    .rec-stop-mini:hover { background: #f25959; }
+    .divider { height: 1px; background: var(--border); margin: 2px 0; }
+    .checkbox { flex-direction: row; align-items: center; gap: 8px; cursor: pointer; color: var(--text); font-size: 12px; }
+    .checkbox input { width: auto; margin: 0; }
+
+    /* 侧栏三件套图文槽位 */
+    .slot-list { display: flex; flex-direction: column; gap: 8px; }
+    .slot-wrap { display: flex; flex-direction: column; gap: 5px; }
+    .slot-card {
+      display: flex; align-items: center; gap: 10px; padding: 7px 9px;
+      background: var(--panel-2); border: 1px solid var(--border); border-radius: 9px;
+      cursor: pointer; transition: border-color 0.15s, background 0.15s; text-align: left; width: 100%;
+    }
+    .slot-card:hover { border-color: rgba(57,197,187,0.6); background: #151c2b; }
+    .slot-thumb {
+      width: 54px; height: 54px; border-radius: 8px; flex-shrink: 0;
+      background: radial-gradient(circle at 50% 40%, #232d42, #121722);
+      border: 1px solid #2b364d; display: flex; align-items: center; justify-content: center;
+      overflow: hidden; position: relative; font-size: 11px; color: var(--muted);
+    }
+    .slot-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .slot-info { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+    .slot-kicker { font-size: 11px; color: var(--muted); display: flex; align-items: center; gap: 6px; }
+    .slot-title {
+      font-size: 13px; font-weight: 600; color: var(--text);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .slot-sub {
+      font-size: 11px; color: var(--muted);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .slot-btn {
+      font-size: 11px; color: var(--accent); background: rgba(57,197,187,0.12);
+      border: 1px solid rgba(57,197,187,0.3); border-radius: 6px; padding: 4px 8px; flex-shrink: 0;
+    }
+    .slot-dim { opacity: 0.62; }
+
+    /* 快捷染色条 */
+    .dye-strip { display: flex; gap: 5px; padding-left: 4px; flex-wrap: wrap; }
+    .dye-chip {
+      display: flex; align-items: center; gap: 5px; padding: 3px 7px 3px 3px;
+      background: #101520; border: 1px solid var(--border); border-radius: 7px;
+      cursor: pointer; color: var(--muted); font-size: 11px; font-weight: 500;
+    }
+    .dye-chip:hover { border-color: #465878; color: var(--text); }
+    .dye-chip.active {
+      border-color: var(--accent); color: var(--accent);
+      background: rgba(57,197,187,0.12);
+    }
+    .dye-chip img {
+      width: 24px; height: 24px; border-radius: 5px; object-fit: contain;
+      background: #1b2232; flex-shrink: 0;
+    }
+
+    .stage-wrap { position: relative; background: #000; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+    iframe { width: 100%; height: 100%; border: 0; background: #000; }
+    .overlay-msg {
+      position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 10px; background: rgba(8,10,15,0.88); color: var(--muted); text-align: center; padding: 24px;
+    }
+    .log {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; line-height: 1.45;
+      background: #0b0e14; border: 1px solid var(--border); border-radius: 8px; padding: 8px;
+      max-height: 150px; overflow-y: auto; white-space: pre-wrap; color: #b8c7df;
+    }
+    .meta { font-size: 11px; color: var(--muted); line-height: 1.45; }
+    .pill-row { display: flex; flex-wrap: wrap; gap: 5px; }
+    .pill { font-size: 11px; padding: 2px 7px; border-radius: 6px; background: #1d2535; color: #b8c7df; }
+    .pill.ok { color: var(--accent); }
+    .pill.warn { color: var(--gold); }
+    .status-bar {
+      font-size: 12px; line-height: 1.45; border-radius: 7px; padding: 7px 9px;
+      background: #0f141e; border: 1px solid var(--border); color: var(--muted);
+      word-break: break-word;
+    }
+    .status-bar.ok { border-color: rgba(57,197,187,0.45); color: var(--accent); background: rgba(57,197,187,0.08); }
+    .status-bar.busy { border-color: rgba(110,168,254,0.45); color: var(--accent-2); background: rgba(110,168,254,0.08); }
+    .status-bar.err { border-color: rgba(244,108,108,0.55); color: #ff9a9a; background: rgba(244,108,108,0.12); }
+
+    /* 弹出式图文选择模态框 */
+    .modal-backdrop {
+      position: fixed; inset: 0; z-index: 1000;
+      background: rgba(5, 8, 14, 0.78); backdrop-filter: blur(4px);
+      display: none; align-items: center; justify-content: center; padding: 18px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-box {
+      width: min(1060px, 95vw); height: min(86vh, 840px);
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+      display: flex; flex-direction: column; overflow: hidden;
+      box-shadow: 0 24px 70px rgba(0,0,0,0.65);
+    }
+    .modal-header {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 12px 16px; border-bottom: 1px solid var(--border); background: #131823;
+    }
+    .part-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+    .tab-btn {
+      padding: 6px 12px; border-radius: 8px; font-size: 13px; font-weight: 600;
+      background: #1d2434; color: var(--muted); border: 1px solid var(--border);
+    }
+    .tab-btn.active {
+      background: rgba(57,197,187,0.18); color: var(--accent); border-color: rgba(57,197,187,0.55);
+    }
+    .modal-toolbar {
+      display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+      padding: 10px 16px; border-bottom: 1px solid var(--border); background: #141a26;
+    }
+    .scope-group { display: flex; gap: 6px; }
+    .chip-btn {
+      padding: 5px 10px; border-radius: 999px; font-size: 12px; font-weight: 600;
+      background: #1b2232; color: var(--muted); border: 1px solid var(--border);
+    }
+    .chip-btn.active {
+      background: rgba(110,168,254,0.18); color: #9fc4ff; border-color: rgba(110,168,254,0.55);
+    }
+    .modal-search { flex: 1; min-width: 210px; }
+    .modal-count { font-size: 12px; color: var(--muted); white-space: nowrap; }
+    .picker-scroll {
+      flex: 1; overflow-y: auto; padding: 14px 16px;
+      background: #0f131c;
+    }
+    .picker-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(134px, 1fr));
+      gap: 10px;
+    }
+    .outfit-card {
+      background: #171d2b; border: 1px solid #263147; border-radius: 10px;
+      padding: 8px; cursor: pointer; display: flex; flex-direction: column; gap: 6px;
+      transition: transform 0.1s, border-color 0.15s, background 0.15s;
+      position: relative; text-align: left;
+    }
+    .outfit-card:hover { border-color: rgba(57,197,187,0.65); background: #1c2436; transform: translateY(-1px); }
+    .outfit-card.selected {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent) inset, 0 4px 16px rgba(57,197,187,0.16);
+      background: #172831;
+    }
+    .outfit-thumb-wrap {
+      width: 100%; aspect-ratio: 1 / 1; border-radius: 8px;
+      background: radial-gradient(circle at 50% 45%, #242f46, #111622);
+      display: flex; align-items: center; justify-content: center; overflow: hidden;
+      position: relative;
+    }
+    .outfit-thumb-wrap img { width: 92%; height: 92%; object-fit: contain; display: block; }
+    .tag-tl, .tag-tr, .tag-br {
+      position: absolute; font-size: 10px; font-weight: 700; padding: 1px 5px;
+      border-radius: 5px; line-height: 1.4; pointer-events: none;
+    }
+    .tag-tl { top: 4px; left: 4px; background: rgba(246,196,83,0.2); color: var(--gold); border: 1px solid rgba(246,196,83,0.4); }
+    .tag-tr { top: 4px; right: 4px; background: rgba(14,17,24,0.78); color: #cfe0ff; border: 1px solid rgba(110,168,254,0.35); }
+    .tag-br { bottom: 4px; right: 4px; background: rgba(57,197,187,0.22); color: var(--accent); border: 1px solid rgba(57,197,187,0.4); }
+    .outfit-name {
+      font-size: 12px; font-weight: 600; color: var(--text); line-height: 1.3;
+      display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+      min-height: 31px;
+    }
+    .outfit-sub {
+      font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .load-more-wrap {
+      display: flex; justify-content: center; padding: 14px 0 4px;
+    }
+    .modal-footer {
+      border-top: 1px solid var(--border); background: #131823;
+      padding: 10px 16px; display: flex; align-items: center; justify-content: space-between;
+      gap: 12px; flex-wrap: wrap;
+    }
+    .footer-dyes { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; flex: 1; }
+    .footer-label { font-size: 12px; color: var(--muted); white-space: nowrap; }
+    .footer-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .mini-preview-row { display: flex; gap: 5px; align-items: center; margin-right: 4px; }
+    .mini-preview {
+      width: 34px; height: 34px; border-radius: 6px; border: 1px solid var(--border);
+      background: #1b2232; overflow: hidden; display: flex; align-items: center; justify-content: center;
+      font-size: 10px; color: var(--muted);
+    }
+    .mini-preview img { width: 100%; height: 100%; object-fit: contain; }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <h1>SekaiGachaCostume <span class="badge" id="phaseBadge">初始化</span></h1>
+      <div class="meta" id="versionMeta">正在读取本机服务状态…</div>
+
+      <div class="card">
+        <h2>1. 角色与换装（本地按需转包与缩略图缓存）</h2>
+        <div class="row">
+          <label>角色
+            <select id="characterSelect"></select>
+          </label>
+          <label>组合（Unit）
+            <select id="unitSelect"></select>
+          </label>
+        </div>
+
+        <div class="slot-list">
+          <div class="slot-wrap">
+            <button type="button" class="slot-card" id="slotBodyBtn">
+              <div class="slot-thumb" id="slotBodyThumb">身体</div>
+              <div class="slot-info">
+                <div class="slot-kicker"><span>身体 (Body)</span><span id="slotBodyMeta"></span></div>
+                <div class="slot-title" id="slotBodyTitle">加载中…</div>
+                <div class="slot-sub" id="slotBodySub"></div>
+              </div>
+              <span class="slot-btn">选图 ›</span>
+            </button>
+            <div class="dye-strip" id="bodyDyeStrip"></div>
+          </div>
+
+          <div class="slot-wrap">
+            <button type="button" class="slot-card" id="slotHairBtn">
+              <div class="slot-thumb" id="slotHairThumb">发型</div>
+              <div class="slot-info">
+                <div class="slot-kicker"><span>发型 (Hair)</span><span id="slotHairMeta"></span></div>
+                <div class="slot-title" id="slotHairTitle">加载中…</div>
+                <div class="slot-sub" id="slotHairSub"></div>
+              </div>
+              <span class="slot-btn">选图 ›</span>
+            </button>
+          </div>
+
+          <div class="slot-wrap">
+            <button type="button" class="slot-card" id="slotHeadBtn">
+              <div class="slot-thumb" id="slotHeadThumb">无</div>
+              <div class="slot-info">
+                <div class="slot-kicker"><span>头饰 (Head / Optional)</span><span id="slotHeadMeta"></span></div>
+                <div class="slot-title" id="slotHeadTitle">（无头饰 / 默认）</div>
+                <div class="slot-sub" id="slotHeadSub"></div>
+              </div>
+              <span class="slot-btn">选图 ›</span>
+            </button>
+            <div class="dye-strip" id="headDyeStrip"></div>
+          </div>
+        </div>
+
+        <label class="checkbox">
+          <input id="syncSet" type="checkbox" checked />
+          选身体/染色时自动同步同套头饰
+        </label>
+        <label class="checkbox">
+          <input id="enableCostume" type="checkbox" checked />
+          启用换装替换（取消则播放原版初音）
+        </label>
+        <label class="checkbox">
+          <input id="normalizeHeight" type="checkbox" checked />
+          身高对齐原版抽卡镜头（1.58m）
+        </label>
+        <label class="checkbox">
+          <input id="stripExtraCurves" type="checkbox" checked />
+          剥离原版初音发饰曲线（防长发拉扯）
+        </label>
+        <div class="row">
+          <button class="secondary" id="defaultOutfitBtn">恢复角色默认</button>
+          <button class="secondary" id="resolveOnlyBtn">仅预热转包</button>
+        </div>
+        <div class="pill-row" id="bundlePills"></div>
+      </div>
+
+      <div class="card">
+        <h2>2. 抽卡演出控制</h2>
+        <div class="row">
+          <label>演示预设
+            <select id="drawPreset">
+              <option value="ten_r4">十连（含 ★4）</option>
+              <option value="ten_r3">十连（最高 ★3）</option>
+              <option value="single_r4">单抽 ★4</option>
+              <option value="single_bd">单抽 生日卡</option>
+            </select>
+          </label>
+          <label>文字区域
+            <select id="regionSelect">
+              <option value="jp">日服 (jp)</option>
+              <option value="cn">国服字体 (cn)</option>
+              <option value="tw">台服字体 (tw)</option>
+            </select>
+          </label>
+        </div>
+        <div class="row">
+          <button class="primary" id="playBtn">▶ 开始抽卡演出</button>
+          <button class="secondary" id="skipBtn">跳过</button>
+          <button class="secondary" id="muteBtn">静音</button>
+        </div>
+        <div class="status-bar" id="actionStatus">等待播放器就绪后点击「开始抽卡演出」。</div>
+        <div class="divider"></div>
+        <label>画布录制（仅录 3D 画面 + 游戏声音 · 快捷键 R）
+          <select id="recordPreset">
+            <option value="mp4_balanced">MP4 硬件加速 · 高清省空间（60fps · 推荐）</option>
+            <option value="mp4_smooth30">MP4 低负载零发热（30fps · 省电流畅）</option>
+            <option value="mp4_small">MP4 紧凑分享（30fps · 极小体积，适合发群）</option>
+            <option value="mp4_high">MP4 超清收藏（60fps · 更高码率）</option>
+            <option value="raw_webm">极速直出（浏览器硬件直录 · 0秒导出）</option>
+          </select>
+        </label>
+        <div class="row">
+          <button class="secondary" id="recordBtn">⏺ 开始录制</button>
+          <button class="secondary" id="fullscreenBtn">全屏查看</button>
+          <button class="secondary" id="reloadPlayerBtn">重载</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>运行日志</h2>
+        <div class="log" id="logBox"></div>
+      </div>
+    </aside>
+
+    <main class="stage-wrap" id="stageWrap">
+      <iframe id="gachaFrame" allow="autoplay; fullscreen" src="about:blank"></iframe>
+      <div class="rec-overlay" id="recOverlay">
+        <span class="rec-dot"></span>
+        <span id="recOverlayTimer">REC 00:00.0</span>
+        <button type="button" class="rec-stop-mini" id="recOverlayStopBtn">⏹ 结束并保存</button>
+      </div>
+      <div class="overlay-msg" id="missingOverlay" style="display:none;">
+        <div style="font-size:16px;color:#e9eef7;font-weight:600;">尚未放入 WebGL 构建产物</div>
+        <div>请从 GitHub Releases 下载预编译 WebGL 包或通过 Unity / GitHub Actions 构建，并将产物解压到项目目录的 <code>build/webgl/</code>，然后刷新页面。</div>
+      </div>
+    </main>
+  </div>
+
+  <!-- 图文换装选择器模态框 -->
+  <div class="modal-backdrop" id="pickerModal">
+    <div class="modal-box" role="dialog" aria-modal="true" aria-label="服装图文选择器">
+      <div class="modal-header">
+        <div class="part-tabs">
+          <button type="button" class="tab-btn" id="tabBody" data-part="body">身体 Body</button>
+          <button type="button" class="tab-btn" id="tabHair" data-part="hair">发型 Hair</button>
+          <button type="button" class="tab-btn" id="tabHead" data-part="head">头饰 Head</button>
+        </div>
+        <button type="button" class="secondary" id="closePickerBtn">✕ 关闭 (Esc)</button>
+      </div>
+      <div class="modal-toolbar">
+        <div class="scope-group" id="scopeGroup">
+          <button type="button" class="chip-btn active" id="scopeOwnBtn">⭐ 本角色专属/卡牌服</button>
+          <button type="button" class="chip-btn" id="scopeAllBtn">全部套装</button>
+        </div>
+        <div class="scope-group">
+          <button type="button" class="chip-btn active" id="sortNewestBtn">最新优先</button>
+          <button type="button" class="chip-btn" id="sortOrderBtn">编号顺序</button>
+        </div>
+        <input id="pickerSearch" class="modal-search" type="text" placeholder="搜索服装名 / 卡牌名 / 染色 / ID（跨全部分类即时搜索）…" />
+        <span class="modal-count" id="pickerCount"></span>
+      </div>
+      <div class="picker-scroll" id="pickerScroll">
+        <div class="picker-grid" id="pickerGrid"></div>
+        <div class="load-more-wrap" id="loadMoreWrap" style="display:none;">
+          <button type="button" class="secondary" id="loadMoreBtn">加载更多套装…</button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <div class="footer-dyes" id="modalDyeBar"></div>
+        <div class="footer-actions">
+          <div class="mini-preview-row" id="modalMiniPreview"></div>
+          <button type="button" class="secondary" id="pickerDoneBtn">选好了</button>
+          <button type="button" class="primary" id="pickerPlayBtn">▶ 立即开始演出</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const BATCH_SIZE = 60;
+
+    const state = {
+      characters: [],
+      costumes: null,
+      byId: { body: new Map(), hair: new Map(), head: new Map() },
+      groups: { body: [], hair: [], head: [] },
+      groupById: { body: new Map(), hair: new Map(), head: new Map() },
+      selected: { body: 0, hair: 0, head: 0 },
+      picker: {
+        open: false,
+        part: "body",
+        scope: "own", // "own" | "all"
+        sort: "newest", // "newest" | "seq"
+        query: "",
+        filteredEntries: [],
+        renderedCount: 0,
+      },
+      cards: [],
+      webglReady: false,
+      ffmpegReady: false,
+      playerReady: false,
+      phase: "booting",
+      submitting: false,
+      muted: false,
+      phaseWaiters: [],
+      recorder: {
+        active: false,
+        exporting: false,
+        mediaRecorder: null,
+        capture: null,
+        chunks: [],
+        mimeType: "",
+        startedAt: 0,
+        timerId: null,
+        preset: "mp4_balanced",
+      },
+    };
+
+    function thumbUrl(name) {
+      if (!name) return "";
+      return `/api/thumb?name=${encodeURIComponent(name)}`;
+    }
+
+    function createThumbImg(name, altText = "") {
+      const img = document.createElement("img");
+      img.loading = "lazy";
+      img.decoding = "async";
+      img.alt = altText;
+      img.src = thumbUrl(name);
+      img.onerror = () => {
+        img.style.display = "none";
+      };
+      return img;
+    }
+
+    function setActionStatus(text, kind = "") {
+      const el = $("actionStatus");
+      el.textContent = text;
+      el.className = "status-bar" + (kind ? " " + kind : "");
+    }
+
+    function setBusyButtons(busy, playLabel = "▶ 开始抽卡演出") {
+      state.submitting = busy;
+      $("playBtn").disabled = busy;
+      $("resolveOnlyBtn").disabled = busy;
+      $("pickerPlayBtn").disabled = busy;
+      $("playBtn").textContent = busy ? playLabel : "▶ 开始抽卡演出";
+    }
+
+    function waitForIdlePhase(timeoutMs = 2500) {
+      if (state.phase === "ready" || state.phase === "complete" || state.phase === "error") {
+        return Promise.resolve(state.phase);
+      }
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          state.phaseWaiters = state.phaseWaiters.filter((fn) => fn !== onPhase);
+          resolve(state.phase);
+        }, timeoutMs);
+        function onPhase(ph) {
+          if (ph === "ready" || ph === "complete" || ph === "error") {
+            clearTimeout(timer);
+            state.phaseWaiters = state.phaseWaiters.filter((fn) => fn !== onPhase);
+            resolve(ph);
+          }
+        }
+        state.phaseWaiters.push(onPhase);
+      });
+    }
+
+    const logLines = [];
+    const MAX_LOG_LINES = 150;
+    function log(msg) {
+      const box = $("logBox");
+      const ts = new Date().toLocaleTimeString("zh-CN", { hour12: false });
+      logLines.push(`[${ts}] ${msg}`);
+      if (logLines.length > MAX_LOG_LINES) logLines.splice(0, logLines.length - MAX_LOG_LINES);
+      box.textContent = logLines.join("\n") + "\n";
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function postToPlayer(msg) {
+      const frame = $("gachaFrame");
+      if (!frame.contentWindow) return;
+      frame.contentWindow.postMessage(msg, "*");
+    }
+
+    window.addEventListener("message", (ev) => {
+      if (!ev.data || typeof ev.data.type !== "string" || !ev.data.type.startsWith("sekai-gacha:")) return;
+      if (ev.data.type === "sekai-gacha:loader") {
+        const pct = Math.round((ev.data.progress || 0) * 100);
+        $("phaseBadge").textContent = `加载引擎 ${pct}%`;
+        if (!state.submitting && !state.playerReady) {
+          setActionStatus(`正在加载 WebGL 抽卡引擎 (${pct}%)…`, "busy");
+        }
+      } else if (ev.data.type === "sekai-gacha:state") {
+        const ph = ev.data.phase || "unknown";
+        state.phase = ph;
+        $("phaseBadge").textContent = ph;
+        if (ph === "ready") {
+          state.playerReady = true;
+          if (!state.submitting) setActionStatus("播放器已就绪，选好角色与服装后点击「开始抽卡演出」。", "ok");
+        } else if (ph === "tap") {
+          setActionStatus("已进入抽卡舞台：点击右侧画面中央开始演出。", "ok");
+        } else if (ph === "loading") {
+          setActionStatus("引擎正在装配 3D 角色与服装资源…", "busy");
+        } else if (ph === "intro") {
+          setActionStatus("正在播放 3D 抽卡演出…", "ok");
+        } else if (ph === "complete") {
+          if (!state.submitting) setActionStatus("本轮演出已完成，可随时切换服装再次播放。", "ok");
+        } else if (ph === "error") {
+          setActionStatus(`播放器出错：${ev.data.error || "未知错误"}`, "err");
+        }
+        for (const fn of [...state.phaseWaiters]) fn(ph);
+        log(`播放器状态: ${ph} (${ev.data.revealed || 0}/${ev.data.total || 0})${ev.data.error ? " err=" + ev.data.error : ""}`);
+      } else if (ev.data.type === "sekai-gacha:error") {
+        setActionStatus(`播放器拒绝 [${ev.data.code}]: ${ev.data.message}`, "err");
+        log(`播放器错误 [${ev.data.code}]: ${ev.data.message}`);
+      } else if (ev.data.type === "sekai-gacha:log") {
+        log(`[Unity ${ev.data.level}] ${ev.data.text}`);
+      } else if (ev.data.type === "sekai-gacha:hotkey" && ev.data.key === "r") {
+        if (!state.picker.open) toggleRecording();
+      }
+    });
+
+    function currentCharacter() {
+      const cid = Number($("characterSelect").value);
+      return state.characters.find((c) => c.id === cid) || state.characters[0];
+    }
+
+    function buildPartIndexes(parts) {
+      for (const part of ["body", "hair", "head"]) {
+        const list = parts[part] || [];
+        const byId = new Map();
+        const groupMap = new Map();
+        for (const item of list) {
+          byId.set(item.id, item);
+          // 发型数量很少（~10个），每个发型独立成卡；身体和头饰按 groupId 折叠 1~4 个染色
+          const gkey = part === "hair" ? `hair_${item.id}` : (item.groupId > 0 ? `g_${item.groupId}` : `id_${item.id}`);
+          let grp = groupMap.get(gkey);
+          if (!grp) {
+            grp = {
+              key: gkey,
+              groupId: item.groupId || 0,
+              name: item.name,
+              variants: [],
+              isOwnCard: false,
+              isDefault: false,
+              cardPrefix: "",
+              headType: item.headType || "",
+              minSeq: item.seq,
+              maxId: item.id,
+            };
+            groupMap.set(gkey, grp);
+          }
+          grp.variants.push(item);
+          if (item.isOwnCard) grp.isOwnCard = true;
+          if (item.costume3dType === "default" || item.costume3dType === "distribution") grp.isDefault = true;
+          if (!grp.cardPrefix && item.cardPrefix) grp.cardPrefix = item.cardPrefix;
+          if (item.seq < grp.minSeq) grp.minSeq = item.seq;
+          if (item.id > grp.maxId) grp.maxId = item.id;
+        }
+        const groups = [];
+        for (const grp of groupMap.values()) {
+          grp.variants.sort((a, b) => (a.colorId - b.colorId) || (a.id - b.id));
+          grp.primary = grp.variants[0];
+          grp.searchHay = [
+            grp.name,
+            grp.cardPrefix,
+            String(grp.groupId),
+            ...grp.variants.flatMap((v) => [v.label, v.colorName, String(v.id), v.thumbnail]),
+          ].join(" ").toLowerCase();
+          groups.push(grp);
+        }
+        state.byId[part] = byId;
+        state.groups[part] = groups;
+        state.groupById[part] = new Map(groups.filter((g) => g.groupId > 0).map((g) => [g.groupId, g]));
+      }
+    }
+
+    function getGroupForItem(part, item) {
+      if (!item) return null;
+      if (part !== "hair" && item.groupId > 0) {
+        return state.groupById[part].get(item.groupId) || null;
+      }
+      return state.groups[part].find((g) => g.variants.some((v) => v.id === item.id)) || null;
+    }
+
+    function setSlotThumb(container, thumbName, fallbackText) {
+      container.innerHTML = "";
+      if (thumbName) {
+        container.appendChild(createThumbImg(thumbName, fallbackText));
+      } else {
+        container.textContent = fallbackText;
+      }
+    }
+
+    function renderDyeStrip(stripEl, part, item) {
+      stripEl.innerHTML = "";
+      const grp = getGroupForItem(part, item);
+      if (!grp || grp.variants.length <= 1) return;
+      for (const v of grp.variants) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "dye-chip" + (v.id === item.id ? " active" : "");
+        if (v.thumbnail) btn.appendChild(createThumbImg(v.thumbnail, v.colorName));
+        const span = document.createElement("span");
+        span.textContent = v.colorName || `色${v.colorId}`;
+        btn.appendChild(span);
+        btn.addEventListener("click", () => selectItem(part, v.id, { fromDye: true }));
+        stripEl.appendChild(btn);
+      }
+    }
+
+    function renderSidebarSlots() {
+      const bodyItem = state.byId.body.get(state.selected.body) || null;
+      const hairItem = state.byId.hair.get(state.selected.hair) || null;
+      const headItem = state.selected.head > 0 ? (state.byId.head.get(state.selected.head) || null) : null;
+      const isHeadAndHair = headItem && headItem.headType === "head_and_hair";
+
+      // Body
+      setSlotThumb($("slotBodyThumb"), bodyItem?.thumbnail || "", "身体");
+      $("slotBodyTitle").textContent = bodyItem ? bodyItem.name : "未选择";
+      $("slotBodyMeta").textContent = bodyItem ? `#${bodyItem.id}` : "";
+      $("slotBodySub").textContent = bodyItem
+        ? `${bodyItem.colorName || "默认"}${bodyItem.cardPrefix ? " · " + bodyItem.cardPrefix : ""}`
+        : "点击选择服装";
+      renderDyeStrip($("bodyDyeStrip"), "body", bodyItem);
+
+      // Hair
+      setSlotThumb($("slotHairThumb"), hairItem?.thumbnail || "", "发型");
+      $("slotHairTitle").textContent = hairItem ? hairItem.name : "未选择";
+      $("slotHairMeta").textContent = hairItem ? `#${hairItem.id}` : "";
+      $("slotHairSub").textContent = isHeadAndHair
+        ? "当前头饰为[整头]，将自动随头饰切换"
+        : (hairItem ? `${hairItem.colorName || "默认"}${hairItem.cardPrefix ? " · " + hairItem.cardPrefix : ""}` : "点击选择发型");
+      $("slotHairBtn").classList.toggle("slot-dim", !!isHeadAndHair);
+
+      // Head
+      setSlotThumb($("slotHeadThumb"), headItem?.thumbnail || "", "无");
+      $("slotHeadTitle").textContent = headItem ? headItem.name : "（无头饰 / 默认）";
+      $("slotHeadMeta").textContent = headItem
+        ? `#${headItem.id}${isHeadAndHair ? " [整头]" : ""}`
+        : "";
+      $("slotHeadSub").textContent = headItem
+        ? `${headItem.colorName || "默认"}${headItem.part ? " · " + headItem.part : ""}`
+        : "不额外叠加头饰";
+      renderDyeStrip($("headDyeStrip"), "head", headItem);
+
+      if (state.picker.open) {
+        renderModalFooter();
+      }
+    }
+
+    function selectItem(part, id, opts = {}) {
+      if (part === "head" && id === 0) {
+        state.selected.head = 0;
+        renderSidebarSlots();
+        if (state.picker.open) updateSelectedCardHighlight();
+        return;
+      }
+      const item = state.byId[part].get(id);
+      if (!item) return;
+      state.selected[part] = item.id;
+
+      // 选身体或切换身体染色时，按需同步同 groupId + 同 colorId 的头饰
+      if (part === "body" && $("syncSet").checked && !opts.noSync) {
+        if (item.groupId > 0) {
+          const matchingHeadGroup = state.groupById.head.get(item.groupId);
+          if (matchingHeadGroup) {
+            const matchColor = matchingHeadGroup.variants.find((h) => h.colorId === item.colorId) || matchingHeadGroup.primary;
+            state.selected.head = matchColor.id;
+          } else {
+            state.selected.head = 0;
+          }
+        }
+      }
+
+      renderSidebarSlots();
+      if (state.picker.open) {
+        updateSelectedCardHighlight();
+        renderModalFooter();
+      }
+    }
+
+    function renderModalFooter() {
+      const part = state.picker.part;
+      const dyeBar = $("modalDyeBar");
+      dyeBar.innerHTML = "";
+      const selItem = state.selected[part] > 0 ? state.byId[part].get(state.selected[part]) : null;
+      const grp = getGroupForItem(part, selItem);
+      if (grp && grp.variants.length > 1) {
+        const lbl = document.createElement("span");
+        lbl.className = "footer-label";
+        lbl.textContent = "染色切换：";
+        dyeBar.appendChild(lbl);
+        for (const v of grp.variants) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "dye-chip" + (v.id === selItem.id ? " active" : "");
+          if (v.thumbnail) btn.appendChild(createThumbImg(v.thumbnail, v.colorName));
+          const sp = document.createElement("span");
+          sp.textContent = v.colorName || `色${v.colorId}`;
+          btn.appendChild(sp);
+          btn.addEventListener("click", () => selectItem(part, v.id, { fromDye: true }));
+          dyeBar.appendChild(btn);
+        }
+      } else {
+        const lbl = document.createElement("span");
+        lbl.className = "footer-label";
+        lbl.textContent = selItem
+          ? `当前已选：${selItem.name}${selItem.colorName ? " / " + selItem.colorName : ""} (#${selItem.id})`
+          : "当前已选：无头饰（默认）";
+        dyeBar.appendChild(lbl);
+      }
+
+      // 右侧三件套迷你预览
+      const mini = $("modalMiniPreview");
+      mini.innerHTML = "";
+      const entries = [
+        ["身", state.byId.body.get(state.selected.body)],
+        ["发", state.byId.hair.get(state.selected.hair)],
+        ["头", state.selected.head > 0 ? state.byId.head.get(state.selected.head) : null],
+      ];
+      for (const [tag, item] of entries) {
+        const box = document.createElement("div");
+        box.className = "mini-preview";
+        box.title = item ? `${tag}: ${item.label}` : `${tag}: 默认/无`;
+        if (item && item.thumbnail) {
+          box.appendChild(createThumbImg(item.thumbnail, item.name));
+        } else {
+          box.textContent = tag;
+        }
+        mini.appendChild(box);
+      }
+    }
+
+    function computeFilteredPickerEntries() {
+      const part = state.picker.part;
+      const q = state.picker.query.trim().toLowerCase();
+      let list = state.groups[part] || [];
+
+      // 更新 Tab 和筛选计数
+      $("tabBody").textContent = `身体 Body (${state.groups.body.length})`;
+      $("tabHair").textContent = `发型 Hair (${state.groups.hair.length})`;
+      $("tabHead").textContent = `头饰 Head (${state.groups.head.length})`;
+
+      const ownCount = list.filter((g) => g.isOwnCard).length;
+      $("scopeOwnBtn").textContent = `⭐ 本角色专属/卡牌服 (${ownCount})`;
+      $("scopeAllBtn").textContent = `全部套装 (${list.length})`;
+      $("scopeGroup").style.display = part === "hair" ? "none" : "flex";
+
+      // 若输入了搜索关键词，自动在全部分类内搜索以免漏结果
+      if (q) {
+        list = list.filter((g) => g.searchHay.includes(q));
+      } else if (part !== "hair" && state.picker.scope === "own") {
+        list = list.filter((g) => g.isOwnCard);
+      }
+
+      // 排序：默认服装始终置顶，其余按最新优先或编号顺序
+      const sorted = [...list].sort((a, b) => {
+        if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
+        if (state.picker.sort === "newest") return b.maxId - a.maxId;
+        return a.minSeq - b.minSeq;
+      });
+
+      const entries = [];
+      if (part === "head" && !q) {
+        entries.push({ isNoneHead: true });
+      }
+      for (const g of sorted) entries.push({ group: g });
+      state.picker.filteredEntries = entries;
+      state.picker.renderedCount = 0;
+
+      const countText = q
+        ? `搜索命中 ${sorted.length} 套`
+        : `显示 ${sorted.length} ${part === "hair" ? "个发型" : "套"}`;
+      $("pickerCount").textContent = countText;
+    }
+
+    function isEntrySelected(entry) {
+      const part = state.picker.part;
+      if (entry.isNoneHead) return part === "head" && state.selected.head === 0;
+      const curId = state.selected[part];
+      return entry.group.variants.some((v) => v.id === curId);
+    }
+
+    function updateSelectedCardHighlight() {
+      const cards = $("pickerGrid").children;
+      for (let i = 0; i < cards.length; i++) {
+        const el = cards[i];
+        const idx = Number(el.dataset.idx);
+        const entry = state.picker.filteredEntries[idx];
+        if (entry) el.classList.toggle("selected", isEntrySelected(entry));
+      }
+    }
+
+    function appendNextPickerBatch() {
+      const grid = $("pickerGrid");
+      const entries = state.picker.filteredEntries;
+      const start = state.picker.renderedCount;
+      const end = Math.min(entries.length, start + BATCH_SIZE);
+      const part = state.picker.part;
+      const frag = document.createDocumentFragment();
+
+      for (let i = start; i < end; i++) {
+        const entry = entries[i];
+        const card = document.createElement("button");
+        card.type = "button";
+        card.dataset.idx = String(i);
+        card.className = "outfit-card" + (isEntrySelected(entry) ? " selected" : "");
+
+        if (entry.isNoneHead) {
+          card.innerHTML = `
+            <div class="outfit-thumb-wrap" style="color:var(--muted);font-size:24px;">∅</div>
+            <div class="outfit-name">无头饰（默认）</div>
+            <div class="outfit-sub">清除当前头饰</div>
+          `;
+          card.addEventListener("click", () => selectItem("head", 0));
+        } else {
+          const g = entry.group;
+          const primary = g.primary;
+          const thumbWrap = document.createElement("div");
+          thumbWrap.className = "outfit-thumb-wrap";
+          // 若当前已选该套装的某个染色，预览直接显示已选染色图
+          const activeVar = g.variants.find((v) => v.id === state.selected[part]) || primary;
+          if (activeVar.thumbnail) {
+            thumbWrap.appendChild(createThumbImg(activeVar.thumbnail, g.name));
+          }
+          if (g.isOwnCard && !g.isDefault) {
+            const tl = document.createElement("span");
+            tl.className = "tag-tl";
+            tl.textContent = "⭐专属";
+            thumbWrap.appendChild(tl);
+          }
+          if (g.variants.length > 1) {
+            const tr = document.createElement("span");
+            tr.className = "tag-tr";
+            tr.textContent = `${g.variants.length}色`;
+            thumbWrap.appendChild(tr);
+          }
+          if (g.headType === "head_and_hair") {
+            const br = document.createElement("span");
+            br.className = "tag-br";
+            br.textContent = "整头";
+            thumbWrap.appendChild(br);
+          }
+          const nameEl = document.createElement("div");
+          nameEl.className = "outfit-name";
+          nameEl.textContent = g.name;
+          const subEl = document.createElement("div");
+          subEl.className = "outfit-sub";
+          subEl.textContent = g.cardPrefix || `#${primary.id}`;
+          card.appendChild(thumbWrap);
+          card.appendChild(nameEl);
+          card.appendChild(subEl);
+
+          card.addEventListener("click", () => {
+            const cur = state.byId[part].get(state.selected[part]);
+            const keepColor = cur ? g.variants.find((v) => v.colorId === cur.colorId) : null;
+            selectItem(part, (keepColor || primary).id);
+          });
+        }
+        frag.appendChild(card);
+      }
+
+      grid.appendChild(frag);
+      state.picker.renderedCount = end;
+      $("loadMoreWrap").style.display = end < entries.length ? "flex" : "none";
+      if (end < entries.length) {
+        $("loadMoreBtn").textContent = `加载更多（剩余 ${entries.length - end} 套）`;
+      }
+    }
+
+    function refreshPickerGrid() {
+      computeFilteredPickerEntries();
+      $("pickerGrid").innerHTML = "";
+      $("pickerScroll").scrollTop = 0;
+      appendNextPickerBatch();
+      renderModalFooter();
+    }
+
+    function openPicker(part) {
+      if (!state.costumes) return;
+      state.picker.open = true;
+      state.picker.part = part;
+      state.picker.query = "";
+      $("pickerSearch").value = "";
+      updatePickerTabStyles();
+      refreshPickerGrid();
+      $("pickerModal").classList.add("open");
+    }
+
+    function closePicker() {
+      state.picker.open = false;
+      $("pickerModal").classList.remove("open");
+    }
+
+    function updatePickerTabStyles() {
+      for (const p of ["body", "hair", "head"]) {
+        const id = p === "body" ? "tabBody" : p === "hair" ? "tabHair" : "tabHead";
+        $(id).classList.toggle("active", state.picker.part === p);
+      }
+      $("scopeOwnBtn").classList.toggle("active", state.picker.scope === "own");
+      $("scopeAllBtn").classList.toggle("active", state.picker.scope === "all");
+      $("sortNewestBtn").classList.toggle("active", state.picker.sort === "newest");
+      $("sortOrderBtn").classList.toggle("active", state.picker.sort === "seq");
+    }
+
+    async function loadCostumes(preferDefault = true) {
+      const cid = Number($("characterSelect").value);
+      const unit = $("unitSelect").value;
+      const res = await fetch(`/api/costumes?characterId=${cid}&unit=${encodeURIComponent(unit)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      state.costumes = data;
+      buildPartIndexes(data.parts || {});
+
+      const def = data.defaultOutfit || {};
+      const pickValid = (part, wanted, allowZero = false) => {
+        if (wanted > 0 && state.byId[part].has(wanted)) return wanted;
+        if (allowZero && wanted === 0) return 0;
+        const first = (data.parts[part] || [])[0];
+        return first ? first.id : 0;
+      };
+
+      if (preferDefault) {
+        state.selected.body = pickValid("body", def.bodyCostume3dId || 0);
+        state.selected.hair = pickValid("hair", def.hairCostume3dId || 0);
+        state.selected.head = pickValid("head", def.headCostume3dId || 0, true);
+      } else {
+        state.selected.body = pickValid("body", state.selected.body);
+        state.selected.hair = pickValid("hair", state.selected.hair);
+        state.selected.head = pickValid("head", state.selected.head, true);
+      }
+      renderSidebarSlots();
+    }
+
+    function updateUnitSelect() {
+      const ch = currentCharacter();
+      const unitSel = $("unitSelect");
+      unitSel.innerHTML = "";
+      for (const u of ch.units) {
+        const opt = document.createElement("option");
+        opt.value = u.unit;
+        opt.textContent = u.label;
+        unitSel.appendChild(opt);
+      }
+    }
+
+    function renderPills(resolved) {
+      const row = $("bundlePills");
+      row.innerHTML = "";
+      for (const [k, v] of Object.entries(resolved.bundles || {})) {
+        if (!v) continue;
+        const pill = document.createElement("span");
+        const st = (resolved.prepareStats || {})[k];
+        pill.className = "pill " + (st ? "ok" : "warn");
+        const kb = st && st.outputBytes ? ` ${(st.outputBytes / 1024).toFixed(0)}KB` : "";
+        pill.textContent = `${k}: ${v.split("/").slice(-2).join("/")}${kb}`;
+        pill.title = v;
+        row.appendChild(pill);
+      }
+    }
+
+    async function resolveCurrentOutfit(prepare = true) {
+      const payload = {
+        characterId: Number($("characterSelect").value),
+        unit: $("unitSelect").value,
+        bodyCostume3dId: state.selected.body,
+        hairCostume3dId: state.selected.hair,
+        headCostume3dId: state.selected.head,
+        prepare,
+      };
+      log(`解析并按需转包: char=${payload.characterId}/${payload.unit} body=${payload.bodyCostume3dId} hair=${payload.hairCostume3dId} head=${payload.headCostume3dId}`);
+      const res = await fetch("/api/resolve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+      renderPills(data);
+      log(`转包就绪: ${data.characterName} (${data.heightMeters}m, faceId=${data.faceId})`);
+      return data;
+    }
+
+    function pickDemoCards(preset) {
+      const byRarity = (r) => state.cards.filter((c) => c.rarity === r);
+      const r2 = byRarity("rarity_2");
+      const r3 = byRarity("rarity_3");
+      const r4 = byRarity("rarity_4");
+      const bd = byRarity("rarity_birthday");
+      const sample = (arr) => arr[Math.floor(Math.random() * arr.length)] || state.cards[0];
+      const toMsg = (c) => ({ id: c.assetbundleName, rarity: c.rarity, prefix: c.prefix, phrase: c.phrase });
+      if (preset === "single_r4") return [toMsg(sample(r4))];
+      if (preset === "single_bd") return [toMsg(sample(bd.length ? bd : r4))];
+      const list = [];
+      for (let i = 0; i < 9; i++) list.push(toMsg(sample(i === 0 ? r3 : r2)));
+      list.push(toMsg(sample(preset === "ten_r4" ? r4 : r3)));
+      return list;
+    }
+
+    async function triggerPlay() {
+      if (state.submitting) return;
+      setBusyButtons(true, "⏳ 下载转包中…");
+      try {
+        let costumePayload = { type: "sekai-gacha:costume", enabled: false };
+        if ($("enableCostume").checked) {
+          setActionStatus("正在按需下载并转换 WebGL 服装包（首次拉取约需数秒）…", "busy");
+          const resolved = await resolveCurrentOutfit(true);
+          const origin = window.location.origin;
+          const absUrls = {};
+          for (const [k, v] of Object.entries(resolved.bundleUrls || {})) {
+            absUrls[k] = v ? origin + v : "";
+          }
+          costumePayload = {
+            type: "sekai-gacha:costume",
+            enabled: true,
+            characterId: resolved.characterId,
+            unit: resolved.unit,
+            heightMeters: $("normalizeHeight").checked ? 1.58 : resolved.heightMeters,
+            skinColors: resolved.skinColors,
+            faceId: resolved.faceId,
+            accessoryPart: resolved.accessoryPart,
+            stripExtraCurves: $("stripExtraCurves").checked,
+            bundleUrls: absUrls,
+          };
+        } else {
+          log("已切换为原版初音默认模型");
+        }
+
+        if (state.playerReady && ["loading", "tap", "intro", "reveal"].includes(state.phase)) {
+          setActionStatus("正在结束上一轮演出并切换新服装…", "busy");
+          postToPlayer({ type: "sekai-gacha:finish" });
+          await waitForIdlePhase(2500);
+        }
+
+        postToPlayer(costumePayload);
+        const cards = pickDemoCards($("drawPreset").value);
+        postToPlayer({
+          type: "sekai-gacha:play",
+          cards,
+          region: $("regionSelect").value,
+        });
+        log(`已触发抽卡演出 (${cards.length} 张卡)`);
+        if (state.playerReady) {
+          setActionStatus("已发送演出指令，右侧正在装配模型…", "busy");
+        } else {
+          setActionStatus("已排队：等待 WebGL 引擎加载完成后自动开始演出…", "busy");
+        }
+      } catch (e) {
+        setActionStatus("触发失败：" + e.message, "err");
+        log("触发失败: " + e.message);
+      } finally {
+        setBusyButtons(false);
+      }
+    }
+
+    function formatDuration(ms) {
+      const totalSec = Math.max(0, ms / 1000);
+      const mins = Math.floor(totalSec / 60);
+      const secs = totalSec % 60;
+      return `${String(mins).padStart(2, "0")}:${secs.toFixed(1).padStart(4, "0")}`;
+    }
+
+    function formatBytes(bytes) {
+      if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
+      return `${(bytes / 1024).toFixed(0)} KB`;
+    }
+
+    function buildRecordingFilename(ext) {
+      const ch = currentCharacter();
+      const body = state.byId.body.get(state.selected.body);
+      const safe = (s) => String(s || "").replace(/[\\/:*?"<>|\s]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 28);
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, "0");
+      const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+      const parts = ["SekaiGacha", safe(ch?.name || "char"), safe(body?.name || "default"), stamp].filter(Boolean);
+      return `${parts.join("_")}.${ext}`;
+    }
+
+    function triggerBlobDownload(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    }
+
+    function pickRecorderMimeType() {
+      if (typeof MediaRecorder === "undefined") return "";
+      // macOS 上 H.264 走系统 VideoToolbox 硬件编码，CPU 占用极低且不掉帧；
+      // VP9 为纯 CPU 软编，在 Retina 屏 60fps 下会吃满 CPU 导致 Unity 越来越卡，仅作最后兜底。
+      const candidates = [
+        "video/mp4;codecs=avc1.64002A,mp4a.40.2",
+        "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+        "video/mp4",
+        "video/webm;codecs=h264,opus",
+        "video/webm;codecs=vp8,opus",
+        "video/webm;codecs=vp9,opus",
+        "video/webm",
+      ];
+      for (const mime of candidates) {
+        if (typeof MediaRecorder.isTypeSupported === "function" && MediaRecorder.isTypeSupported(mime)) {
+          return mime;
+        }
+      }
+      return "";
+    }
+
+    function getRecordPresetConfig(preset) {
+      if (preset === "mp4_smooth30") return { mode: "mp4", quality: "balanced", fps: 30, bps: 4500000 };
+      if (preset === "mp4_small") return { mode: "mp4", quality: "small", fps: 30, bps: 3500000 };
+      if (preset === "mp4_high") return { mode: "mp4", quality: "high", fps: 60, bps: 12000000 };
+      if (preset === "raw_webm") return { mode: "raw", quality: "balanced", fps: 60, bps: 6000000 };
+      return { mode: "mp4", quality: "balanced", fps: 60, bps: 7000000 };
+    }
+
+    function updateRecorderUi() {
+      const rec = state.recorder;
+      const btn = $("recordBtn");
+      const presetSel = $("recordPreset");
+      if (rec.exporting) {
+        btn.disabled = true;
+        presetSel.disabled = true;
+        btn.className = "secondary";
+        btn.textContent = "⏳ 压缩导出 MP4…";
+        $("recOverlay").classList.remove("show");
+      } else if (rec.active) {
+        const elapsed = formatDuration(performance.now() - rec.startedAt);
+        btn.disabled = false;
+        presetSel.disabled = true;
+        btn.className = "record-active";
+        btn.textContent = `⏹ 结束录制 ${elapsed.slice(0, 5)}`;
+        $("recOverlayTimer").textContent = `REC ${elapsed}`;
+        $("recOverlay").classList.add("show");
+      } else {
+        btn.disabled = false;
+        presetSel.disabled = false;
+        btn.className = "secondary";
+        btn.textContent = "⏺ 开始录制";
+        $("recOverlay").classList.remove("show");
+      }
+    }
+
+    function startRecording() {
+      const rec = state.recorder;
+      if (rec.active || rec.exporting) return;
+      if (typeof MediaRecorder === "undefined") {
+        setActionStatus("当前浏览器不支持 MediaRecorder 网页录制。", "err");
+        return;
+      }
+      const frameWin = $("gachaFrame").contentWindow;
+      const recApi = frameWin && frameWin.SekaiGachaRecorder;
+      if (!recApi || typeof recApi.createCaptureStream !== "function") {
+        setActionStatus("WebGL 播放器尚未加载完成，请稍候再点录制。", "err");
+        return;
+      }
+
+      const preset = $("recordPreset").value;
+      const cfg = getRecordPresetConfig(preset);
+      let capture;
+      try {
+        capture = recApi.createCaptureStream(cfg.fps);
+      } catch (e) {
+        setActionStatus("无法采集画布：" + e.message, "err");
+        log("录制启动失败: " + e.message);
+        return;
+      }
+
+      const mimeType = pickRecorderMimeType();
+      const recOpts = {
+        videoBitsPerSecond: cfg.bps,
+        audioBitsPerSecond: 192000,
+      };
+      if (mimeType) recOpts.mimeType = mimeType;
+
+      let mr;
+      try {
+        mr = new MediaRecorder(capture.stream, recOpts);
+      } catch (e) {
+        try {
+          mr = new MediaRecorder(capture.stream);
+        } catch (e2) {
+          capture.stop();
+          setActionStatus("MediaRecorder 初始化失败：" + e2.message, "err");
+          log("MediaRecorder 失败: " + e2.message);
+          return;
+        }
+      }
+
+      rec.chunks = [];
+      rec.mediaRecorder = mr;
+      rec.capture = capture;
+      rec.mimeType = mr.mimeType || mimeType || "video/webm";
+      rec.preset = preset;
+      rec.startedAt = performance.now();
+      rec.active = true;
+
+      mr.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) rec.chunks.push(ev.data);
+      };
+      mr.onerror = (ev) => {
+        log("录制过程出错: " + (ev.error ? ev.error.message : "unknown"));
+      };
+
+      mr.start(1000);
+      rec.timerId = setInterval(updateRecorderUi, 250);
+      updateRecorderUi();
+
+      const hasAudio = capture.stream.getAudioTracks().length > 0;
+      setActionStatus(
+        `🔴 正在录制 3D 画布（${capture.width}×${capture.height} @ ${cfg.fps}fps${hasAudio ? " · 含音频" : ""}），随时点击「结束录制」保存。`,
+        "busy"
+      );
+      log(`开始录制: ${capture.width}x${capture.height} ${cfg.fps}fps mime=${rec.mimeType} audioTracks=${capture.stream.getAudioTracks().length}`);
+    }
+
+    async function stopRecording() {
+      const rec = state.recorder;
+      if (!rec.active || !rec.mediaRecorder) return;
+
+      const durationMs = performance.now() - rec.startedAt;
+      const mr = rec.mediaRecorder;
+      const capture = rec.capture;
+      const preset = rec.preset;
+      const cfg = getRecordPresetConfig(preset);
+
+      if (rec.timerId) {
+        clearInterval(rec.timerId);
+        rec.timerId = null;
+      }
+      rec.active = false;
+
+      const stopped = new Promise((resolve) => {
+        mr.onstop = () => resolve();
+      });
+      try {
+        if (mr.state !== "inactive") mr.stop();
+      } catch (e) {}
+      await stopped;
+      try { capture && capture.stop(); } catch (e) {}
+      rec.mediaRecorder = null;
+      rec.capture = null;
+
+      const rawBlob = new Blob(rec.chunks, { type: rec.mimeType || "video/webm" });
+      rec.chunks = [];
+      if (rawBlob.size === 0) {
+        updateRecorderUi();
+        setActionStatus("录制内容为空，未生成文件。", "err");
+        return;
+      }
+
+      const rawExt = (rec.mimeType || "").includes("mp4") ? "mp4" : "webm";
+      const durSec = (durationMs / 1000).toFixed(1);
+
+      if (cfg.mode === "mp4" && state.ffmpegReady) {
+        rec.exporting = true;
+        updateRecorderUi();
+        setActionStatus(
+          `录制完成（${durSec}秒，原始 ${formatBytes(rawBlob.size)}），正在用本机 FFmpeg 压缩为标准 MP4…`,
+          "busy"
+        );
+        try {
+          const url = `/api/export-mp4?quality=${encodeURIComponent(cfg.quality)}&fps=${cfg.fps}&ext=${rawExt}`;
+          const res = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": rawBlob.type || "application/octet-stream" },
+            body: rawBlob,
+          });
+          if (!res.ok) {
+            let errText = `HTTP ${res.status}`;
+            try {
+              const j = await res.json();
+              if (j && j.error) errText = j.error;
+            } catch (e) {}
+            throw new Error(errText);
+          }
+          const mp4Blob = await res.blob();
+          const filename = buildRecordingFilename("mp4");
+          triggerBlobDownload(mp4Blob, filename);
+          const transMs = res.headers.get("X-Transcode-Ms");
+          setActionStatus(
+            `✅ 已导出 MP4：${durSec} 秒 · ${formatBytes(mp4Blob.size)}${transMs ? `（压缩耗时 ${(Number(transMs) / 1000).toFixed(1)}s）` : ""}`,
+            "ok"
+          );
+          log(`录制导出 MP4 成功: ${filename} (${formatBytes(mp4Blob.size)}, 原始 ${formatBytes(rawBlob.size)})`);
+        } catch (e) {
+          // 转码失败时自动保底下载原始录制文件，绝不丢录像
+          const fallbackName = buildRecordingFilename(rawExt);
+          triggerBlobDownload(rawBlob, fallbackName);
+          setActionStatus(`MP4 转码失败（${e.message}），已改为下载原始 ${rawExt.toUpperCase()}（${formatBytes(rawBlob.size)}）。`, "err");
+          log(`MP4 转码失败，已保底下载 ${fallbackName}: ${e.message}`);
+        } finally {
+          rec.exporting = false;
+          updateRecorderUi();
+        }
+      } else {
+        const filename = buildRecordingFilename(rawExt);
+        triggerBlobDownload(rawBlob, filename);
+        updateRecorderUi();
+        setActionStatus(`✅ 录制已保存（${rawExt.toUpperCase()}）：${durSec} 秒 · ${formatBytes(rawBlob.size)}`, "ok");
+        log(`录制直出完成: ${filename} (${formatBytes(rawBlob.size)})`);
+      }
+    }
+
+    function toggleRecording() {
+      if (state.recorder.active) stopRecording();
+      else startRecording();
+    }
+
+    async function boot() {
+      const status = await (await fetch("/api/status")).json();
+      state.webglReady = !!status.webglReady;
+      state.ffmpegReady = !!status.ffmpegReady;
+      if (!state.ffmpegReady) {
+        $("recordPreset").value = "raw_webm";
+      }
+      $("versionMeta").textContent =
+        `App ${status.versions.appVersion} · Master ${status.versions.dataVersion} · Asset ${status.versions.assetVersion} · ` +
+        `${status.characterCount} 角色 / ${status.costumeCount} 部件`;
+      if (state.webglReady) {
+        $("gachaFrame").src = "/webgl/index.html";
+      } else {
+        $("missingOverlay").style.display = "flex";
+        $("phaseBadge").textContent = "等待 WebGL";
+      }
+
+      const [charsRes, cardsRes] = await Promise.all([
+        fetch("/api/characters").then((r) => r.json()),
+        fetch("/api/cards?limit=100").then((r) => r.json()),
+      ]);
+      state.characters = charsRes.characters || [];
+      state.cards = cardsRes.cards || [];
+
+      const charSel = $("characterSelect");
+      for (const ch of state.characters) {
+        const opt = document.createElement("option");
+        opt.value = String(ch.id);
+        opt.textContent = `${ch.id}. ${ch.name} (${ch.height}cm)`;
+        if (ch.id === 21) opt.selected = true;
+        charSel.appendChild(opt);
+      }
+      updateUnitSelect();
+      await loadCostumes(true);
+      log("角色与服装目录加载完成（点击身体/发型/头饰卡片可看缩略图挑选）。");
+    }
+
+    // 侧栏交互
+    $("characterSelect").addEventListener("change", async () => {
+      updateUnitSelect();
+      await loadCostumes(true);
+    });
+    $("unitSelect").addEventListener("change", async () => {
+      await loadCostumes(true);
+    });
+    $("slotBodyBtn").addEventListener("click", () => openPicker("body"));
+    $("slotHairBtn").addEventListener("click", () => openPicker("hair"));
+    $("slotHeadBtn").addEventListener("click", () => openPicker("head"));
+    $("defaultOutfitBtn").addEventListener("click", () => loadCostumes(true));
+    $("resolveOnlyBtn").addEventListener("click", async () => {
+      if (state.submitting) return;
+      setBusyButtons(true, "⏳ 下载转包中…");
+      setActionStatus("正在按需下载并转换 WebGL 服装包（首次拉取约需数秒）…", "busy");
+      try {
+        const resolved = await resolveCurrentOutfit(true);
+        setActionStatus(`预热完成：${resolved.characterName}，可直接点击「开始抽卡演出」。`, "ok");
+      } catch (e) {
+        setActionStatus("预热转包失败：" + e.message, "err");
+        log("失败: " + e.message);
+      } finally {
+        setBusyButtons(false);
+      }
+    });
+    $("playBtn").addEventListener("click", triggerPlay);
+    $("skipBtn").addEventListener("click", () => postToPlayer({ type: "sekai-gacha:skip" }));
+    $("muteBtn").addEventListener("click", () => {
+      state.muted = !state.muted;
+      $("muteBtn").textContent = state.muted ? "取消静音" : "静音";
+      postToPlayer({ type: "sekai-gacha:mute", muted: state.muted });
+    });
+    $("recordBtn").addEventListener("click", toggleRecording);
+    $("recOverlayStopBtn").addEventListener("click", stopRecording);
+    $("fullscreenBtn").addEventListener("click", () => $("stageWrap").requestFullscreen?.());
+    $("reloadPlayerBtn").addEventListener("click", async () => {
+      if (state.recorder.active) await stopRecording();
+      state.playerReady = false;
+      state.phase = "booting";
+      setActionStatus("正在重新加载 WebGL 播放器…", "busy");
+      $("gachaFrame").src = "/webgl/index.html?t=" + Date.now();
+    });
+
+    // 选择器模态框交互
+    for (const id of ["tabBody", "tabHair", "tabHead"]) {
+      $(id).addEventListener("click", () => {
+        state.picker.part = $(id).dataset.part;
+        updatePickerTabStyles();
+        refreshPickerGrid();
+      });
+    }
+    $("scopeOwnBtn").addEventListener("click", () => {
+      state.picker.scope = "own";
+      updatePickerTabStyles();
+      refreshPickerGrid();
+    });
+    $("scopeAllBtn").addEventListener("click", () => {
+      state.picker.scope = "all";
+      updatePickerTabStyles();
+      refreshPickerGrid();
+    });
+    $("sortNewestBtn").addEventListener("click", () => {
+      state.picker.sort = "newest";
+      updatePickerTabStyles();
+      refreshPickerGrid();
+    });
+    $("sortOrderBtn").addEventListener("click", () => {
+      state.picker.sort = "seq";
+      updatePickerTabStyles();
+      refreshPickerGrid();
+    });
+    let searchTimer = null;
+    $("pickerSearch").addEventListener("input", (ev) => {
+      clearTimeout(searchTimer);
+      const val = ev.target.value;
+      searchTimer = setTimeout(() => {
+        state.picker.query = val;
+        refreshPickerGrid();
+      }, 120);
+    });
+    $("loadMoreBtn").addEventListener("click", appendNextPickerBatch);
+    $("pickerScroll").addEventListener("scroll", () => {
+      const sc = $("pickerScroll");
+      if (
+        state.picker.renderedCount < state.picker.filteredEntries.length &&
+        sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 280
+      ) {
+        appendNextPickerBatch();
+      }
+    });
+    $("closePickerBtn").addEventListener("click", closePicker);
+    $("pickerDoneBtn").addEventListener("click", closePicker);
+    $("pickerPlayBtn").addEventListener("click", () => {
+      closePicker();
+      triggerPlay();
+    });
+    $("pickerModal").addEventListener("click", (ev) => {
+      if (ev.target === $("pickerModal")) closePicker();
+    });
+    window.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && state.picker.open) {
+        closePicker();
+        return;
+      }
+      if (
+        (ev.key === "r" || ev.key === "R") &&
+        !ev.metaKey && !ev.ctrlKey && !ev.altKey &&
+        !state.picker.open &&
+        !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)
+      ) {
+        ev.preventDefault();
+        toggleRecording();
+      }
+    });
+
+    boot().catch((e) => {
+      setActionStatus("初始化失败：" + e.message, "err");
+      log("初始化失败: " + e.message);
+    });
+  </script>
+</body>
+</html>

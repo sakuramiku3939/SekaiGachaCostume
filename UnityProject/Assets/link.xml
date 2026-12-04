@@ -1,0 +1,28 @@
+<linker>
+  <!-- 保留运行时从动态加载的官方 3D 服装 AssetBundle 反序列化所需的类型 -->
+  <assembly fullname="Assembly-CSharp">
+    <type fullname="Sekai.SekaiSpringBone" preserve="all"/>
+    <type fullname="Sekai.Rendering.ExtraBone" preserve="all"/>
+    <type fullname="Sekai.Rendering.SekaiCharacterEye" preserve="all"/>
+    <type fullname="Sekai.Rendering.SekaiCharacterHair" preserve="all"/>
+    <type fullname="Sekai.Core.CharacterAccessoryTransformController" preserve="all"/>
+    <type fullname="Sekai.Core.CharacterAccessoryTransformData" preserve="all"/>
+    <type fullname="Sekai.Core.AccessoryTransform" preserve="all"/>
+    <type fullname="Sekai.Core.CharacterModel" preserve="all"/>
+    <type fullname="Sekai.Core.CharacterSettings" preserve="all"/>
+    <type fullname="UTJ.SpringManager" preserve="all"/>
+    <type fullname="UTJ.SpringBone" preserve="all"/>
+    <type fullname="UTJ.SpringCapsuleCollider" preserve="all"/>
+    <type fullname="UTJ.SpringSphereCollider" preserve="all"/>
+    <type fullname="UTJ.SpringPanelCollider" preserve="all"/>
+    <type fullname="UTJ.SpringBonePivot" preserve="all"/>
+    <type fullname="UTJ.ForceProvider" preserve="all"/>
+  </assembly>
+  <assembly fullname="UnityEngine.AnimationModule">
+    <type fullname="UnityEngine.Animations.RotationConstraint" preserve="all"/>
+    <type fullname="UnityEngine.Animations.ParentConstraint" preserve="all"/>
+    <type fullname="UnityEngine.Animations.AimConstraint" preserve="all"/>
+    <type fullname="UnityEngine.Animations.PositionConstraint" preserve="all"/>
+    <type fullname="UnityEngine.Animations.ScaleConstraint" preserve="all"/>
+  </assembly>
+</linker>

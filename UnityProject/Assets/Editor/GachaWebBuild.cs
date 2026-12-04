@@ -1,18 +1,108 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
 using SekaiGacha;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
+using UnityEngine.Playables;
+using UnityEngine.Timeline;
 
 public static class GachaWebBuild
 {
     // 单张卡牌的卡面和语音运行时从资源桶下载，不打包进构建。
     static readonly string[] RuntimeBundles = { "character/member/", "character/member_small/", "sound/gacha/get_voice/" };
 
+    // 构建期剥离原版抽卡动作里初音专属的 EX_* 头发/裙摆/领带骨骼曲线，让换装后的 SpringBone 自由驱动物理摆动。
+    static void PrepareStrippedMotionClips()
+    {
+        const string outDir = "Assets/Resources/GachaStrippedClips";
+        if (!AssetDatabase.IsValidFolder("Assets/Resources"))
+            AssetDatabase.CreateFolder("Assets", "Resources");
+        if (!AssetDatabase.IsValidFolder(outDir))
+            AssetDatabase.CreateFolder("Assets/Resources", "GachaStrippedClips");
+
+        var sourceClips = new List<AnimationClip>();
+        const string mainPrefabPath = "Assets/Offline/sekai/assetbundle/content/ondemand/live_pv/sp/gacha/main/MainTimeline.prefab";
+        var mainPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(mainPrefabPath);
+        if (mainPrefab != null)
+        {
+            var timelineObj = mainPrefab.transform.Find("Timeline");
+            var director = timelineObj != null ? timelineObj.GetComponent<PlayableDirector>() : null;
+            var timeline = director != null ? director.playableAsset as TimelineAsset : null;
+            if (timeline != null)
+            {
+                foreach (var track in timeline.GetOutputTracks())
+                {
+                    if (!(track is AnimationTrack) || track.parent == null || track.parent.name != "Chara") continue;
+                    foreach (var tc in track.GetClips())
+                    {
+                        if (tc.asset is AnimationPlayableAsset apa && apa.clip != null && apa.clip.name.StartsWith("motion_", StringComparison.Ordinal))
+                        {
+                            if (!sourceClips.Contains(apa.clip)) sourceClips.Add(apa.clip);
+                        }
+                    }
+                }
+            }
+        }
+
+        if (sourceClips.Count == 0)
+        {
+            foreach (string clipName in new[] { "motion_9200_01_loop", "motion_9200_01_01", "motion_9200_01_02" })
+            {
+                string p = "Assets/Offline/sekai/assetbundle/content/ondemand/live_pv/sp/gacha/timeline/character/" + clipName + ".anim";
+                var clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(p);
+                if (clip != null) sourceClips.Add(clip);
+            }
+        }
+
+        foreach (var orig in sourceClips)
+        {
+            var stripped = new AnimationClip
+            {
+                name = orig.name,
+                frameRate = orig.frameRate,
+                wrapMode = orig.wrapMode,
+                legacy = orig.legacy,
+                localBounds = orig.localBounds,
+            };
+            AnimationUtility.SetAnimationClipSettings(stripped, AnimationUtility.GetAnimationClipSettings(orig));
+            AnimationUtility.SetAnimationEvents(stripped, AnimationUtility.GetAnimationEvents(orig));
+
+            var bindings = AnimationUtility.GetCurveBindings(orig);
+            int kept = 0, removed = 0;
+            foreach (var b in bindings)
+            {
+                if (IsMikuExtraBonePath(b.path)) { removed++; continue; }
+                var curve = AnimationUtility.GetEditorCurve(orig, b);
+                AnimationUtility.SetEditorCurve(stripped, b, curve);
+                kept++;
+            }
+            foreach (var ob in AnimationUtility.GetObjectReferenceCurveBindings(orig))
+            {
+                if (IsMikuExtraBonePath(ob.path)) continue;
+                AnimationUtility.SetObjectReferenceCurve(stripped, ob, AnimationUtility.GetObjectReferenceCurve(orig, ob));
+            }
+
+            string assetPath = outDir + "/" + orig.name + ".anim";
+            if (AssetDatabase.LoadAssetAtPath<AnimationClip>(assetPath) != null)
+                AssetDatabase.DeleteAsset(assetPath);
+            AssetDatabase.CreateAsset(stripped, assetPath);
+            Debug.Log("GACHA_STRIPPED_CLIP name=" + orig.name + " kept=" + kept + " removed=" + removed);
+        }
+        AssetDatabase.SaveAssets();
+    }
+
+    static bool IsMikuExtraBonePath(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return false;
+        return path.StartsWith("EX_", StringComparison.Ordinal) || path.IndexOf("/EX_", StringComparison.Ordinal) >= 0;
+    }
+
     static void PrepareCatalog()
     {
+        PrepareStrippedMotionClips();
         var entries = AssetDatabase.GetAllAssetPaths()
             .Where(path => path.StartsWith("Assets/Offline/") && !AssetDatabase.IsValidFolder(path))
             .OrderBy(path => path, StringComparer.Ordinal)
@@ -38,6 +128,25 @@ public static class GachaWebBuild
     // 供 Moesekai 嵌入的发布版：非 Development，体积更小。
     [MenuItem("SekaiGacha/Build Moesekai WebGL")]
     public static void BuildRelease() => Build(false, "../Build/Moesekai");
+
+    // 供 GitHub Actions / 命令行调用：默认输出到仓库根目录下 build/WebGL/SekaiGacha（基于 Application.dataPath，兼容 Docker 容器挂载路径）。
+    public static void BuildCI()
+    {
+        string[] args = Environment.GetCommandLineArgs();
+        string output = System.IO.Path.GetFullPath(System.IO.Path.Combine(Application.dataPath, "..", "..", "build", "WebGL", "SekaiGacha"));
+        bool development = false;
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i] == "-ciOutputPath" && i + 1 < args.Length && !string.IsNullOrEmpty(args[i + 1]))
+                output = args[i + 1];
+            else if (args[i] == "-development")
+                development = true;
+        }
+        output = output.TrimEnd('/', '\\');
+        System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(output)));
+        Debug.Log("GACHA_WEB_BUILD_CI output=" + output + " development=" + development);
+        Build(development, output);
+    }
 
     static void Build(bool development, string output)
     {
