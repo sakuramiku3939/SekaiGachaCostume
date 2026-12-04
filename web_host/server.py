@@ -326,9 +326,12 @@ class GachaCostumeHandler(BaseHTTPRequestHandler):
                 prepare = bool(body.get("prepare", True))
                 stamp = bool(body.get("stampUnityVersion", False))
 
-                resolved = self.state.catalog.resolve_outfit(cid, unit, body_id, hair_id, head_id)
                 hair_swap_cfg = body.get("hairSwap")
                 swap_active = isinstance(hair_swap_cfg, dict) and bool(hair_swap_cfg.get("enabled"))
+                donor_head_id = int(hair_swap_cfg.get("donorHeadCostume3dId") or 0) if swap_active else 0
+                effective_target_head_id = 0 if (swap_active and donor_head_id > 0) else head_id
+
+                resolved = self.state.catalog.resolve_outfit(cid, unit, body_id, hair_id, effective_target_head_id)
                 forehead_overrides_face = swap_active and str(hair_swap_cfg.get("foreheadMode") or "rebake") != "raw"
 
                 bundle_urls: dict[str, str] = {}
@@ -352,6 +355,7 @@ class GachaCostumeHandler(BaseHTTPRequestHandler):
                         donor_cid=donor_cid,
                         donor_unit=donor_unit,
                         donor_hair_id=donor_hair_id,
+                        donor_head_id=donor_head_id,
                         dye_enabled=bool(hair_swap_cfg.get("dyeEnabled", True)),
                         strip_donor_acc=bool(hair_swap_cfg.get("stripDonorAcc", True)),
                         forehead_mode=str(hair_swap_cfg.get("foreheadMode") or "rebake"),

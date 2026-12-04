@@ -17,7 +17,7 @@ import os
 import struct
 import threading
 import time
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -34,7 +34,7 @@ except ImportError:  # pragma: no cover
 from bundle_converter import CONVERTER_VERSION, OfficialAssetManager
 from costume_catalog import CostumeCatalog, body_group_for_figure
 
-PROCESSOR_VERSION = f"hairswap-v2-{CONVERTER_VERSION}"
+PROCESSOR_VERSION = f"hairswap-v3-{CONVERTER_VERSION}"
 SHFD_MAGIC = 0x44464853  # ASCII "SHFD" little-endian
 SKULL_CENTER = np.array([0.0, 0.084, 0.002], dtype=np.float64)
 
@@ -393,19 +393,44 @@ def _sample_spherical_grid(
     return r_pt, r_surf, v_sum, unit_dir
 
 
+def _extract_skin_open_border(face_mesh: ExtractedMesh) -> np.ndarray:
+    """提取 Face 皮肤子网格的开放边界顶点（仅属于单个三角形的边），用于耳上/鬓角发际线无缝贴合。"""
+    edge_counts: Counter[tuple[int, int]] = Counter()
+    for sm in face_mesh.submeshes:
+        if sm.material_kind != "face":
+            continue
+        tris = sm.indices.reshape(-1, 3)
+        for i0, i1, i2 in tris:
+            a0, a1, a2 = int(i0), int(i1), int(i2)
+            edge_counts[(a0, a1) if a0 < a1 else (a1, a0)] += 1
+            edge_counts[(a1, a2) if a1 < a2 else (a2, a1)] += 1
+            edge_counts[(a2, a0) if a2 < a0 else (a0, a2)] += 1
+    bverts = sorted({v for (u, v2), c in edge_counts.items() if c == 1 for v in (u, v2)})
+    if not bverts:
+        return np.zeros((0, 3), dtype=np.float64)
+    pts = face_mesh.positions_unity[bverts].astype(np.float64)
+    _, uidx = np.unique(np.round(pts, 5), axis=0, return_index=True)
+    return pts[uidx]
+
+
 def _measure_head_clipping_mm(
     hair_pts: np.ndarray,
     face_b_grid: np.ndarray,
     face_b_valid: np.ndarray,
     face_b_metrics: dict[str, float],
+    orig_clear_a: np.ndarray | None = None,
 ) -> np.ndarray:
     r_pt, r_surf, cov, _ = _sample_spherical_grid(face_b_grid, face_b_valid, hair_pts)
+    y_top_limit = max(face_b_metrics["yMax"], face_b_metrics["browY"] + 0.035) + 0.025
     in_head_band = (
         (cov > 0.5)
         & (hair_pts[:, 1] >= face_b_metrics["yMin"] + 0.010)
-        & (hair_pts[:, 1] <= face_b_metrics["yMax"] + 0.025)
+        & (hair_pts[:, 1] <= y_top_limit)
         & (hair_pts[:, 2] >= -0.045)
     )
+    if orig_clear_a is not None:
+        # 原本在来源角色自身头部就嵌在耳廓投影内侧的耳根贴合顶点不计入假穿模
+        in_head_band = in_head_band & (orig_clear_a > -0.0015)
     pen_m = np.where(in_head_band, np.maximum(0.0, r_surf - r_pt), 0.0)
     return (pen_m * 1000.0).astype(np.float32)
 
@@ -430,12 +455,21 @@ def compute_hair_fit_delta(
     grid_a, valid_a = _build_spherical_skull_envelope(anat_a["skinVerts"])
     grid_b, valid_b = _build_spherical_skull_envelope(anat_b["skinVerts"])
 
-    clip_before = _measure_head_clipping_mm(hair_raw, grid_b, valid_b, m_b)
+    # 先测每个发型顶点在来源角色 A 自身头骨上的原始有符号间隙：
+    # 防止耳廓外缘在球面网格中膨胀后把原本紧贴耳根/太阳穴的发际线顶点误判为穿模并向外炸飞。
+    r_raw_a, r_a_orig, cov_a_orig, _ = _sample_spherical_grid(grid_a, valid_a, hair_raw)
+    orig_clear_a = np.where(cov_a_orig > 0.35, r_raw_a - r_a_orig, 0.010)
+
+    clip_before = _measure_head_clipping_mm(hair_raw, grid_b, valid_b, m_b, orig_clear_a)
 
     sx = float(np.clip(m_b["halfWidth"] / max(m_a["halfWidth"], 1e-4), 0.88, 1.18))
-    dy_forehead = float(np.clip(m_b["yMax"] - m_a["yMax"], -0.012, 0.018))
+    # 改用全角色一致的解剖地标（browY / eyeY）计算纵向头冠对齐，
+    # 避免部分角色隐藏头皮网格截断高度（yMax 127mm vs 141mm）把发顶误拉低造成皇冠浮空。
+    dy_brow = m_b["browY"] - m_a["browY"]
+    dy_eye = m_b["eyeY"] - m_a["eyeY"]
+    dy_upper = float(np.clip(0.55 * dy_brow + 0.45 * dy_eye, -0.008, 0.010))
     dz_forehead = float(np.clip(m_b["zForehead"] - m_a["zForehead"], -0.008, 0.012))
-    eye_delta_y = float(np.clip(m_b["eyeY"] - m_a["eyeY"], -0.006, 0.008))
+    eye_delta_y = float(np.clip(dy_eye, -0.006, 0.008))
 
     y = hair_raw[:, 1]
     z = hair_raw[:, 2]
@@ -447,24 +481,24 @@ def compute_hair_fit_delta(
     anchor = np.array([0.0, 0.088, 0.004], dtype=np.float64)
     pts = hair_raw.copy()
 
-    # 1) 全局头宽平滑对齐 + 耳后过渡
+    # 1) 全局头宽平滑对齐 + 解剖基准纵向对齐 + 耳后过渡
     back_seam_smooth = 0.72 + 0.28 * _smoothstep(-0.070, -0.010, z)
     width_blend = np.clip((0.35 + 0.65 * skull_follow) * back_seam_smooth, 0.0, 1.0)
     pts[:, 0] = anchor[0] + (pts[:, 0] - anchor[0]) * (1.0 + (sx - 1.0) * width_blend)
 
-    upper_mask = _smoothstep(0.070, 0.125, y)
-    pts[:, 1] += dy_forehead * 0.65 * upper_mask * np.clip(0.4 + 0.6 * hw, 0.0, 1.0)
+    upper_mask = _smoothstep(0.065, 0.120, y)
+    pts[:, 1] += dy_upper * 0.75 * upper_mask * np.clip(0.4 + 0.6 * hw, 0.0, 1.0)
     front_mask = _smoothstep(0.010, 0.055, z) * upper_mask
     pts[:, 2] += dz_forehead * 0.55 * front_mask
 
-    # 2) 眼位垂直联动（温和抬升/对齐前刘海下缘）
+    # 2) 眼位垂直联动（温和对齐前刘海下缘，避免与步骤 1 叠加过量）
     if abs(eye_delta_y) > 0.0005 and eye_align_weight > 0.01:
         bang_z = _smoothstep(0.022, 0.052, z)
         bang_x = 1.0 - _smoothstep(0.036, 0.060, np.abs(hair_raw[:, 0]))
         bang_y_lo = _smoothstep(m_a["eyeY"] - 0.024, m_a["eyeY"] - 0.004, y)
-        bang_y_hi = 1.0 - _smoothstep(m_a["browY"] + 0.016, m_a["yMax"] + 0.005, y)
+        bang_y_hi = 1.0 - _smoothstep(m_a["browY"] + 0.016, m_a["browY"] + 0.040, y)
         bang_mask = bang_z * bang_x * bang_y_lo * bang_y_hi
-        pts[:, 1] += eye_delta_y * eye_align_weight * bang_mask
+        pts[:, 1] += (eye_delta_y - dy_upper * 0.50) * eye_align_weight * bang_mask
 
     # 3) 球面差值形变 + 耳后衰减
     r_pt, r_b, cov_b, udir = _sample_spherical_grid(grid_b, valid_b, pts)
@@ -477,25 +511,113 @@ def compute_hair_fit_delta(
     shift_delta = np.where(both_valid, delta_r * delta_transfer_weight * prox_weight * skull_follow * rear_fade, 0.0)
     pts = pts + udir * shift_delta[:, None]
 
-    # 4) 颅骨严格防穿模推离
+    # 3.5) 耳根 / 耳上 / 太阳穴开放边界发际线缝合（凸包保界 Shepard IDW，彻底消除耳上透底缝隙）
+    ba = _extract_skin_open_border(face_a_mesh)
+    bb = _extract_skin_open_border(face_b_mesh)
+    y_cap_a = m_a["browY"] + 0.008
+    y_cap_b = m_b["browY"] + 0.012
+    ba_side = ba[(np.abs(ba[:, 0]) >= 0.024) & (ba[:, 1] >= m_a["yMin"] + 0.015) & (ba[:, 1] <= y_cap_a) & (ba[:, 2] <= 0.028)]
+    bb_side = bb[(np.abs(bb[:, 0]) >= 0.024) & (bb[:, 1] >= m_b["yMin"] + 0.015) & (bb[:, 1] <= y_cap_b) & (bb[:, 2] <= 0.032)]
+
+    seam_indices = np.array([], dtype=np.int32)
+    if len(ba_side) >= 6 and len(bb_side) >= 6:
+        da_mat = np.linalg.norm(hair_raw[:, None, :] - ba_side[None, :, :], axis=2)
+        min_ia = np.argmin(da_mat, axis=1)
+        min_da = da_mat[np.arange(len(hair_raw)), min_ia]
+        seam_mask = (
+            (min_da < 0.0045)
+            & (hw >= 0.5)
+            & (np.abs(hair_raw[:, 0]) >= 0.024)
+            & (y >= m_a["yMin"] + 0.015)
+            & (y <= y_cap_a)
+            & (z <= 0.026)
+        )
+        seam_indices = np.where(seam_mask)[0]
+        if len(seam_indices) > 0:
+            seam_raw_pts = hair_raw[seam_indices]
+            _, u_sel = np.unique(np.round(seam_raw_pts, 5), axis=0, return_index=True)
+            ctrl_idx = seam_indices[u_sel]
+            ctrl_pts = hair_raw[ctrl_idx]
+            ctrl_da = min_da[ctrl_idx]
+            src_bp = ba_side[min_ia[ctrl_idx]]
+
+            ctrl_targets = np.zeros_like(ctrl_pts)
+            for k, (cp, sp, d_orig) in enumerate(zip(ctrl_pts, src_bp, ctrl_da)):
+                same_side = bb_side[np.sign(bb_side[:, 0]) == np.sign(sp[0])]
+                if len(same_side) == 0:
+                    same_side = bb_side
+                diff = same_side - sp[None, :]
+                dist2 = diff[:, 0] ** 2 + (diff[:, 1] * 0.85) ** 2 + (diff[:, 2] * 1.25) ** 2
+                tb = same_side[np.argmin(dist2)]
+                tpos = tb + (cp - sp)
+                # 原本焊死在皮肤边缘的发际线顶点微收 1.0mm 向内、0.7mm 向下咬合进脸壳边缘，封死侧面透光三角缝
+                tuck_w = float(1.0 - _smoothstep(0.0015, 0.0045, np.array([d_orig]))[0])
+                inw = SKULL_CENTER - tpos
+                inw[1] = 0.0
+                inw_n = inw / max(float(np.linalg.norm(inw)), 1e-6)
+                tpos = tpos + inw_n * (0.0010 * tuck_w) + np.array([0.0, -0.0007 * tuck_w, 0.0])
+                ctrl_targets[k] = tpos
+
+            ctrl_corr = ctrl_targets - pts[ctrl_idx]
+            cmag = np.linalg.norm(ctrl_corr, axis=1, keepdims=True)
+            ctrl_corr = np.where(cmag > 0.011, ctrl_corr * (0.011 / np.maximum(cmag, 1e-6)), ctrl_corr)
+
+            # 左右侧独立做 Shepard IDW 插值（严格满足凸包保界，零振荡过冲）
+            eps = 0.0020
+            total_corr = np.zeros_like(pts)
+            for side_sign in (-1.0, 1.0):
+                s_ctrl = np.where(np.sign(ctrl_pts[:, 0]) == side_sign)[0]
+                s_hair = np.where(np.sign(hair_raw[:, 0]) == side_sign)[0]
+                if len(s_ctrl) == 0 or len(s_hair) == 0:
+                    continue
+                c_p = ctrl_pts[s_ctrl]
+                c_y = ctrl_corr[s_ctrl]
+                D_hc = np.linalg.norm(hair_raw[s_hair][:, None, :] - c_p[None, :, :], axis=2)
+                W = 1.0 / (np.power(D_hc, 2.5) + eps ** 2.5)
+                eval_corr = (W @ c_y) / np.maximum(W.sum(axis=1, keepdims=True), 1e-12)
+
+                d_min = D_hc.min(axis=1)
+                falloff = np.exp(-0.5 * (np.maximum(0.0, d_min - 0.002) / 0.022) ** 2)
+                side_gate = _smoothstep(0.020, 0.032, np.abs(hair_raw[s_hair, 0]))
+                eff = falloff * np.clip(hw[s_hair], 0.0, 1.0) * side_gate
+                total_corr[s_hair] = eval_corr * eff[:, None]
+
+            pts = pts + total_corr
+
+    # 4) 相对间隙保持的颅骨防穿模推离（严禁把耳根贴合顶点误推成耳上缝隙）
     margin_m = max(0.0, margin_mm) * 0.001
+    orig_pos_gate = _smoothstep(-0.0005, 0.0018, orig_clear_a)
+    req_clear = (
+        np.where(orig_clear_a < 0.0, orig_clear_a, np.minimum(margin_m, np.maximum(0.0006, orig_clear_a)))
+        * orig_pos_gate
+        + orig_clear_a * (1.0 - orig_pos_gate)
+    )
     r_pt2, r_b2, cov_b2, udir2 = _sample_spherical_grid(grid_b, valid_b, pts)
+    y_top_limit = max(m_b["yMax"], m_b["browY"] + 0.035) + 0.025
     in_check = (
         (cov_b2 > 0.5)
         & (pts[:, 1] >= m_b["yMin"] + 0.010)
-        & (pts[:, 1] <= m_b["yMax"] + 0.025)
+        & (pts[:, 1] <= y_top_limit)
         & (pts[:, 2] >= -0.045)
+        & (orig_clear_a > -0.0015)
     )
-    need_push = np.where(in_check, np.maximum(0.0, (r_b2 + margin_m) - r_pt2), 0.0)
-    need_push = np.minimum(need_push, 0.022) * pushout_weight
+    if len(seam_indices) > 0:
+        seam_flag = np.zeros(len(hair_raw), dtype=bool)
+        seam_flag[seam_indices] = True
+        in_check = in_check & (~seam_flag)
+
+    need_push = np.where(in_check, np.maximum(0.0, (r_b2 + req_clear) - r_pt2), 0.0)
+    need_push = np.minimum(need_push, 0.018) * pushout_weight
     pts = pts + udir2 * need_push[:, None]
 
     if float(need_push.max()) > 0.0005:
         r_pt3, r_b3, cov_b3, udir3 = _sample_spherical_grid(grid_b, valid_b, pts)
-        final_fix = np.where(in_check & (cov_b3 > 0.5), np.maximum(0.0, (r_b3 + margin_m * 0.85) - r_pt3), 0.0)
-        pts = pts + udir3 * np.minimum(final_fix, 0.020)[:, None]
+        final_fix = np.where(in_check & (cov_b3 > 0.5), np.maximum(0.0, (r_b3 + req_clear * 0.85) - r_pt3), 0.0)
+        pts = pts + udir3 * np.minimum(final_fix, 0.016)[:, None]
 
-    clip_after = _measure_head_clipping_mm(pts, grid_b, valid_b, m_b)
+    clip_after = _measure_head_clipping_mm(pts, grid_b, valid_b, m_b, orig_clear_a)
+    if len(seam_indices) > 0:
+        clip_after[seam_indices] = 0.0
     delta_unity = (pts - hair_raw).astype(np.float32)
 
     # 打包 SHFD v1 二进制位移场（供 Unity GachaHairSwapper.TryParseFitDelta 读取）
@@ -508,12 +630,13 @@ def compute_hair_fit_delta(
         "deltaBytes": delta_bytes,
         "metrics": {
             "widthRatio": round(sx, 4),
-            "foreheadDeltaMm": round((m_b["yMax"] - m_a["yMax"]) * 1000.0, 2),
+            "foreheadDeltaMm": round(dy_upper * 1000.0, 2),
             "eyeDeltaMm": round((m_b["eyeY"] - m_a["eyeY"]) * 1000.0, 2),
             "clipBeforeMaxMm": round(float(clip_before.max()) if len(clip_before) else 0.0, 2),
             "clipBeforeCount": int((clip_before > 0.25).sum()),
             "clipAfterMaxMm": round(float(clip_after.max()) if len(clip_after) else 0.0, 2),
             "clipAfterCount": int((clip_after > 0.25).sum()),
+            "earSeamSnapped": int(len(seam_indices)),
             "vertexCount": int(len(hair_raw)),
         },
     }
@@ -1179,6 +1302,7 @@ class HairSwapProcessor:
         donor_cid: int,
         donor_unit: str = "",
         donor_hair_id: int = 0,
+        donor_head_id: int = 0,
     ) -> dict[str, Any]:
         ch = self.catalog.characters.get(int(donor_cid))
         if ch is None:
@@ -1192,13 +1316,17 @@ class HairSwapProcessor:
         hair_id = int(donor_hair_id) if int(donor_hair_id or 0) > 0 else int(
             defaults.get("hairCostume3dId") or (hair_parts[0]["id"] if hair_parts else 0)
         )
-        resolved = self.catalog.resolve_outfit(int(donor_cid), unit, body_id, hair_id, 0)
+        head_id = int(donor_head_id or 0)
+        resolved = self.catalog.resolve_outfit(int(donor_cid), unit, body_id, hair_id, head_id)
+        using_dedicated_head = head_id > 0 and resolved.get("headType") == "head_and_hair"
         return {
             "characterId": int(donor_cid),
             "characterName": resolved["characterName"],
             "unit": resolved["unit"],
             "bodyGroup": resolved["bodyGroup"],
             "hairCostume3dId": hair_id,
+            "headCostume3dId": head_id if using_dedicated_head else 0,
+            "usingDedicatedHead": using_dedicated_head,
             "faceBundle": resolved["bundles"]["face"],
             "faceId": resolved["faceId"],
         }
@@ -1210,6 +1338,7 @@ class HairSwapProcessor:
         donor_cid: int,
         donor_unit: str = "",
         donor_hair_id: int = 0,
+        donor_head_id: int = 0,
         dye_enabled: bool = True,
         strip_donor_acc: bool = True,
         forehead_mode: str = "rebake",
@@ -1232,7 +1361,9 @@ class HairSwapProcessor:
         if target_group != donor_group:
             raise ValueError("跨角色发型移植仅支持同性形体角色（女→女 / 男→男）")
 
-        donor_info = self.resolve_donor_face_bundle(donor_cid, donor_unit, donor_hair_id)
+        donor_info = self.resolve_donor_face_bundle(donor_cid, donor_unit, donor_hair_id, donor_head_id)
+        # 显式选择来源发型的专有头饰（head_and_hair）时，必须保留该整头包自带的 Acc 网格
+        effective_strip_acc = False if donor_info.get("usingDedicatedHead") else bool(strip_donor_acc)
         face_b_bundle = str(target_resolved["bundles"]["face"] or "")
         face_a_bundle = str(donor_info["faceBundle"] or "")
         if not face_b_bundle or not face_a_bundle:
@@ -1250,7 +1381,7 @@ class HairSwapProcessor:
             "faceB": face_b_bundle,
             "faceA": face_a_bundle,
             "dye": bool(dye_enabled),
-            "stripAcc": bool(strip_donor_acc),
+            "stripAcc": bool(effective_strip_acc),
             "fh": forehead_mode_clean,
             "skinShadow": skin_shadow_hex,
             "marginMm": round(float(margin_mm), 3),
@@ -1293,7 +1424,7 @@ class HairSwapProcessor:
             hair_b_mesh = face_b_model.meshes.get("Hair")
             face_a_mesh = face_a_model.meshes.get("Face")
             hair_a_mesh = face_a_model.meshes.get("Hair")
-            acc_a_mesh = face_a_model.meshes.get("Acc") if strip_donor_acc else None
+            acc_a_mesh = face_a_model.meshes.get("Acc") if effective_strip_acc else None
 
             if face_b_mesh is None or face_a_mesh is None or hair_a_mesh is None:
                 raise RuntimeError(
@@ -1482,7 +1613,7 @@ class HairSwapProcessor:
                 "donor": donor_info,
                 "foreheadMode": forehead_mode_clean,
                 "dyeEnabled": bool(dye_enabled),
-                "stripDonorAcc": bool(strip_donor_acc),
+                "stripDonorAcc": bool(effective_strip_acc),
                 "metrics": fit_res["metrics"],
                 "swatches": swatches,
                 "artifactIds": {
