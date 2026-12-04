@@ -191,6 +191,7 @@ namespace SekaiGacha
                     dir.Stop();
                 }
             }
+            main.SetActive(false);
             Destroy(main);
             main = null;
         }
@@ -554,6 +555,23 @@ namespace SekaiGacha
                 var dirLight = main.GetComponentInChildren<Sekai.SekaiDirectionalLight>(true);
                 if (dirLight != null)
                     dirLight.transform.rotation = Quaternion.Euler(-25f, 22f, 0f);
+                // Sekai Toon-v3 角色环境光使用 Overlay 混合模式，0.5 灰才是 1:1 恒等原色；
+                // MainTimeline 默认未动画状态为 1.0 白会把浅色皮肤与白衬衫直接过曝成纯白。
+                var neutralOverlay = new Color(0.5f, 0.5f, 0.5f, 1f);
+                foreach (var amb in main.GetComponentsInChildren<Sekai.SekaiAmbientLight>(true))
+                {
+                    amb.AmbientColor = neutralOverlay;
+                    amb.Intensity = 1f;
+                }
+                foreach (var camb in main.GetComponentsInChildren<Sekai.Core.SekaiCharacterAmbientLight>(true))
+                {
+                    camb.Color = neutralOverlay;
+                    camb.Intensity = 1f;
+                }
+                foreach (var rim in main.GetComponentsInChildren<Sekai.Core.SekaiCharacterRimLight>(true))
+                {
+                    rim.Color = new Color(0.18f, 0.18f, 0.18f, 0.35f);
+                }
 
                 var idleCharModel = main.GetComponentInChildren<Sekai.Core.CharacterModel>(true);
                 if (idleCharModel != null)
