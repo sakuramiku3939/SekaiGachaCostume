@@ -101,7 +101,124 @@
           }
         }
 
+        var activeCaptureVideoTrack = null;
+
+        function drawFrameToPngBlob(source, w, h) {
+          return new Promise(function (resolve, reject) {
+            var out = document.createElement("canvas");
+            out.width = w;
+            out.height = h;
+            var ctx2d = out.getContext("2d");
+            if (!ctx2d) { reject(new Error("2D Canvas 不可用")); return; }
+            ctx2d.drawImage(source, 0, 0, w, h);
+            out.toBlob(function (blob) {
+              out.width = 0;
+              out.height = 0;
+              if (!blob) { reject(new Error("生成 PNG 失败")); return; }
+              resolve({ blob: blob, width: w, height: h });
+            }, "image/png");
+          });
+        }
+
+        function grabViaVideoElement(track) {
+          return new Promise(function (resolve, reject) {
+            var video = document.createElement("video");
+            video.muted = true;
+            video.playsInline = true;
+            video.srcObject = new MediaStream([track]);
+            var done = false;
+            var timer = setTimeout(function () {
+              if (done) return;
+              done = true;
+              video.srcObject = null;
+              reject(new Error("截图采集超时"));
+            }, 2500);
+            function finish() {
+              if (done) return;
+              done = true;
+              clearTimeout(timer);
+              var w = video.videoWidth || 0;
+              var h = video.videoHeight || 0;
+              if (!w || !h) {
+                video.srcObject = null;
+                reject(new Error("画布尺寸无效"));
+                return;
+              }
+              drawFrameToPngBlob(video, w, h).then(function (res) {
+                video.pause();
+                video.srcObject = null;
+                resolve(res);
+              }, function (err) {
+                video.pause();
+                video.srcObject = null;
+                reject(err);
+              });
+            }
+            video.onloadeddata = function () {
+              if (typeof video.requestVideoFrameCallback === "function") {
+                video.requestVideoFrameCallback(finish);
+              } else {
+                requestAnimationFrame(finish);
+              }
+            };
+            video.play().catch(function () {
+              if (video.readyState >= 2) finish();
+            });
+          });
+        }
+
         window.SekaiGachaRecorder = {
+          captureScreenshotBlob: function () {
+            var canvas = document.querySelector("#unity-canvas");
+            if (!canvas || !canvas.width || !canvas.height) {
+              return Promise.reject(new Error("3D 画布尚未就绪"));
+            }
+            if (typeof canvas.captureStream !== "function") {
+              return Promise.reject(new Error("当前浏览器不支持画布抓帧"));
+            }
+            // 优先复用录制中已激活的视频轨（零额外 WebGL 回读开销），否则创建单次临时采集流并在完成后立刻释放。
+            var ownStream = null;
+            var videoTrack = (activeCaptureVideoTrack && activeCaptureVideoTrack.readyState === "live")
+              ? activeCaptureVideoTrack
+              : null;
+            if (!videoTrack) {
+              ownStream = canvas.captureStream(30);
+              videoTrack = ownStream.getVideoTracks()[0];
+            }
+            if (!videoTrack) {
+              return Promise.reject(new Error("无法获取画布视频轨"));
+            }
+            function release() {
+              if (ownStream) {
+                ownStream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} });
+              }
+            }
+            var capturePromise;
+            if (typeof ImageCapture === "function") {
+              capturePromise = new ImageCapture(videoTrack).grabFrame().then(function (bitmap) {
+                var w = bitmap.width;
+                var h = bitmap.height;
+                return drawFrameToPngBlob(bitmap, w, h).then(function (res) {
+                  try { bitmap.close(); } catch (e) {}
+                  return res;
+                }, function (err) {
+                  try { bitmap.close(); } catch (e) {}
+                  throw err;
+                });
+              }).catch(function () {
+                return grabViaVideoElement(videoTrack);
+              });
+            } else {
+              capturePromise = grabViaVideoElement(videoTrack);
+            }
+            return capturePromise.then(function (res) {
+              release();
+              return res;
+            }, function (err) {
+              release();
+              throw err;
+            });
+          },
           createCaptureStream: function (fps) {
             var canvas = document.querySelector("#unity-canvas");
             if (!canvas || typeof canvas.captureStream !== "function") {
@@ -109,8 +226,10 @@
             }
             var videoStream = canvas.captureStream(fps || 60);
             var tracks = videoStream.getVideoTracks().slice();
+            activeCaptureVideoTrack = tracks[0] || null;
             var cleanupFns = [
               function () {
+                if (activeCaptureVideoTrack === tracks[0]) activeCaptureVideoTrack = null;
                 videoStream.getTracks().forEach(function (t) {
                   try { t.stop(); } catch (e) {}
                 });
@@ -236,9 +355,11 @@
       });
       if (embedded) {
         window.addEventListener("keydown", function (ev) {
-          if ((ev.key === "r" || ev.key === "R") && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
+          if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+          var k = (ev.key || "").toLowerCase();
+          if (k === "r" || k === "s") {
             ev.preventDefault();
-            window.SekaiGachaHost.post({ type: PREFIX + "hotkey", key: "r" });
+            window.SekaiGachaHost.post({ type: PREFIX + "hotkey", key: k });
           }
         });
       }

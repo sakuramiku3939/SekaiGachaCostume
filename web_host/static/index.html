@@ -86,6 +86,22 @@
       background: #e04646; color: #fff; border: 0;
     }
     .rec-stop-mini:hover { background: #f25959; }
+    .rec-shot-mini {
+      padding: 3px 8px; border-radius: 999px; font-size: 11px; font-weight: 600;
+      background: rgba(255,255,255,0.14); color: #eef4ff; border: 1px solid rgba(255,255,255,0.22);
+    }
+    .rec-shot-mini:hover { background: rgba(255,255,255,0.24); }
+    .shot-toast {
+      position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%) translateY(8px);
+      z-index: 25; pointer-events: none; opacity: 0;
+      padding: 7px 14px; border-radius: 999px;
+      background: rgba(14, 17, 24, 0.88); border: 1px solid rgba(57, 197, 187, 0.55);
+      color: var(--accent); font-size: 12px; font-weight: 600;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+      transition: opacity 0.16s, transform 0.16s;
+    }
+    .shot-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    .shot-toast.err { border-color: rgba(244, 108, 108, 0.65); color: #ff9a9a; }
     .divider { height: 1px; background: var(--border); margin: 2px 0; }
     .checkbox { flex-direction: row; align-items: center; gap: 8px; cursor: pointer; color: var(--text); font-size: 12px; }
     .checkbox input { width: auto; margin: 0; }
@@ -486,7 +502,7 @@
         </div>
         <div class="status-bar" id="actionStatus">等待播放器就绪后点击「开始抽卡演出」。</div>
         <div class="divider"></div>
-        <label>画布录制（仅录 3D 画面 + 游戏声音 · 快捷键 R）
+        <label>画布录制与截图（纯 3D 画面 · 录屏 R / 截图 S）
           <select id="recordPreset">
             <option value="mp4_balanced">MP4 硬件加速 · 高清省空间（60fps · 推荐）</option>
             <option value="mp4_smooth30">MP4 低负载零发热（30fps · 省电流畅）</option>
@@ -497,8 +513,11 @@
         </label>
         <div class="row">
           <button class="secondary" id="recordBtn">⏺ 开始录制</button>
+          <button class="secondary" id="screenshotBtn">📸 截图 (S)</button>
+        </div>
+        <div class="row">
           <button class="secondary" id="fullscreenBtn">全屏查看</button>
-          <button class="secondary" id="reloadPlayerBtn">重载</button>
+          <button class="secondary" id="reloadPlayerBtn">重载播放器</button>
         </div>
       </div>
 
@@ -513,8 +532,10 @@
       <div class="rec-overlay" id="recOverlay">
         <span class="rec-dot"></span>
         <span id="recOverlayTimer">REC 00:00.0</span>
+        <button type="button" class="rec-shot-mini" id="recOverlayShotBtn">📸 截图</button>
         <button type="button" class="rec-stop-mini" id="recOverlayStopBtn">⏹ 结束并保存</button>
       </div>
+      <div class="shot-toast" id="shotToast"></div>
       <div class="overlay-msg" id="missingOverlay" style="display:none;">
         <div style="font-size:16px;color:#e9eef7;font-weight:600;">尚未放入 WebGL 构建产物</div>
         <div>请从 GitHub Releases 下载预编译 WebGL 包或通过 Unity / GitHub Actions 构建，并将产物解压到项目目录的 <code>build/webgl/</code>，然后刷新页面。</div>
@@ -783,8 +804,11 @@
         log(`播放器错误 [${ev.data.code}]: ${ev.data.message}`);
       } else if (ev.data.type === "sekai-gacha:log") {
         log(`[Unity ${ev.data.level}] ${ev.data.text}`);
-      } else if (ev.data.type === "sekai-gacha:hotkey" && ev.data.key === "r") {
-        if (!state.picker.open && !state.customGacha.open) toggleRecording();
+      } else if (ev.data.type === "sekai-gacha:hotkey") {
+        if (!state.picker.open && !state.customGacha.open) {
+          if (ev.data.key === "r") toggleRecording();
+          else if (ev.data.key === "s") takeScreenshot();
+        }
       }
     });
 
@@ -1608,15 +1632,54 @@
       return `${(bytes / 1024).toFixed(0)} KB`;
     }
 
-    function buildRecordingFilename(ext) {
+    function buildRecordingFilename(ext, includeMs = false) {
       const ch = currentCharacter();
       const body = state.byId.body.get(state.selected.body);
       const safe = (s) => String(s || "").replace(/[\\/:*?"<>|\s]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 28);
       const now = new Date();
-      const pad = (n) => String(n).padStart(2, "0");
-      const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+      const pad = (n, w = 2) => String(n).padStart(w, "0");
+      const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}` +
+        (includeMs ? `_${pad(now.getMilliseconds(), 3)}` : "");
       const parts = ["SekaiGacha", safe(ch?.name || "char"), safe(body?.name || "default"), stamp].filter(Boolean);
       return `${parts.join("_")}.${ext}`;
+    }
+
+    let shotToastTimer = null;
+    function showShotToast(text, isErr = false) {
+      const el = $("shotToast");
+      el.textContent = text;
+      el.className = "shot-toast show" + (isErr ? " err" : "");
+      clearTimeout(shotToastTimer);
+      shotToastTimer = setTimeout(() => el.classList.remove("show"), 1800);
+    }
+
+    let screenshotInFlight = false;
+    async function takeScreenshot() {
+      if (screenshotInFlight) return;
+      const frameWin = $("gachaFrame").contentWindow;
+      const recApi = frameWin && frameWin.SekaiGachaRecorder;
+      if (!recApi || typeof recApi.captureScreenshotBlob !== "function") {
+        showShotToast("截图失败：WebGL 播放器尚未就绪", true);
+        return;
+      }
+      screenshotInFlight = true;
+      try {
+        const { blob, width, height } = await recApi.captureScreenshotBlob();
+        const filename = buildRecordingFilename("png", true);
+        triggerBlobDownload(blob, filename);
+        const msg = `📸 已保存截图：${width}×${height} (${formatBytes(blob.size)})`;
+        showShotToast(msg, false);
+        // 录制期间不覆盖状态栏的红字录制提示，仅在非录制状态同步更新状态栏
+        if (!state.recorder.active && !state.recorder.exporting) {
+          setActionStatus(msg, "ok");
+        }
+        log(`截图成功: ${filename} (${width}x${height}, ${formatBytes(blob.size)})`);
+      } catch (e) {
+        showShotToast("截图失败：" + e.message, true);
+        log("截图失败: " + e.message);
+      } finally {
+        screenshotInFlight = false;
+      }
     }
 
     function triggerBlobDownload(blob, filename) {
@@ -2064,6 +2127,8 @@
       postToPlayer({ type: "sekai-gacha:mute", muted: state.muted });
     });
     $("recordBtn").addEventListener("click", toggleRecording);
+    $("screenshotBtn").addEventListener("click", takeScreenshot);
+    $("recOverlayShotBtn").addEventListener("click", takeScreenshot);
     $("recOverlayStopBtn").addEventListener("click", stopRecording);
     $("fullscreenBtn").addEventListener("click", () => $("stageWrap").requestFullscreen?.());
     $("reloadPlayerBtn").addEventListener("click", async () => {
@@ -2136,13 +2201,18 @@
         if (state.picker.open) { closePicker(); return; }
       }
       if (
-        (ev.key === "r" || ev.key === "R") &&
         !ev.metaKey && !ev.ctrlKey && !ev.altKey &&
         !state.picker.open && !state.customGacha.open &&
         !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)
       ) {
-        ev.preventDefault();
-        toggleRecording();
+        const k = (ev.key || "").toLowerCase();
+        if (k === "r") {
+          ev.preventDefault();
+          toggleRecording();
+        } else if (k === "s") {
+          ev.preventDefault();
+          takeScreenshot();
+        }
       }
     });
 
