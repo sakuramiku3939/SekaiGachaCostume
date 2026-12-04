@@ -257,6 +257,7 @@ namespace SekaiGacha
                 HeightMeters = height,
                 SkinColors = skinColors,
                 FaceId = (string)obj["faceId"] ?? "",
+                DonorFaceId = (string)obj["donorFaceId"] ?? "",
                 AccessoryPart = (string)obj["accessoryPart"] ?? "Head",
                 BodyUrl = bodyUrl,
                 BodyColorUrl = (string)urls["bodyColor"] ?? "",

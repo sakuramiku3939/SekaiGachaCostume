@@ -23,6 +23,7 @@ namespace SekaiGacha
         public float HeightMeters = 1.58f;
         public Color[] SkinColors;
         public string FaceId = "";
+        public string DonorFaceId = "";
         public string AccessoryPart = "Head";
         public string BodyUrl = "";
         public string BodyColorUrl = "";
@@ -55,7 +56,7 @@ namespace SekaiGacha
                 IdleMotionUrl ?? "");
 
         public string SpecKey =>
-            $"{CharacterId}|{Unit}|{HeightMeters:F4}|{FaceId}|{AccessoryPart}|{StripExtraCurves}|{StripDonorAcc}|{BundleCacheKey}|" +
+            $"{CharacterId}|{Unit}|{HeightMeters:F4}|{FaceId}|{DonorFaceId}|{AccessoryPart}|{StripExtraCurves}|{StripDonorAcc}|{BundleCacheKey}|" +
             (SkinColors != null && SkinColors.Length >= 3
                 ? $"{UnityEngine.ColorUtility.ToHtmlStringRGB(SkinColors[0])},{UnityEngine.ColorUtility.ToHtmlStringRGB(SkinColors[1])},{UnityEngine.ColorUtility.ToHtmlStringRGB(SkinColors[2])}"
                 : "default");
@@ -459,12 +460,20 @@ namespace SekaiGacha
                             var accCtrl = accObj.GetComponentInChildren<CharacterAccessoryTransformController>(true);
                             if (accCtrl != null)
                             {
-                                accCtrl.ApplyCharacterAccessoryTransformData(spec.FaceId);
+                                string effectiveFaceId = (spec.HasDonorHair && !string.IsNullOrEmpty(spec.DonorFaceId))
+                                    ? spec.DonorFaceId
+                                    : spec.FaceId;
+                                accCtrl.ApplyCharacterAccessoryTransformData(effectiveFaceId);
                             }
                             else
                             {
                                 accObj.transform.localPosition = Vector3.zero;
                                 accObj.transform.localEulerAngles = Vector3.zero;
+                            }
+
+                            if (ActiveHairRuntime != null)
+                            {
+                                ActiveHairRuntime.RegisterOptionalAccessory(accObj.transform, attachBone.name);
                             }
 
                             if (accessoryColorBundle != null)

@@ -27,14 +27,43 @@ namespace SekaiGacha
         };
     }
 
-    // 挂在组装后的角色根节点上，支持 60fps 实时调节贴合强度/缩放/偏移，并在销毁时释放克隆网格。
+    // 挂在组装后的角色根节点上，支持 60fps 实时调节贴合强度/缩放/偏移，
+    // 同时自动驱动通用 head_optional 头饰（a01..a10）与来源专有 Acc 网格随拟合后的头发表面精确同步贴合。
     public sealed class GachaHairSwapRuntime : MonoBehaviour
     {
+        struct AnchorBinding
+        {
+            public Quaternion MeshToBoneRot;
+            public int[] SampleIndices;
+            public float[] SampleWeights;
+        }
+
+        struct OptionalAccEntry
+        {
+            public Transform Target;
+            public Vector3 BaseLocalPos;
+            public string BoneName;
+        }
+
+        struct DonorAccMeshEntry
+        {
+            public Mesh ClonedMesh;
+            public Vector3[] BaseVerts;
+            public Vector3[] WorkVerts;
+            public int[] SampleIndices;    // flat [v * K + k]
+            public float[] SampleWeights;  // flat [v * K + k]
+            public int K;
+        }
+
         Mesh clonedMesh;
         Vector3[] baseVertices;
         Vector3[] fitDeltas;
         Vector3[] workVertices;
         Vector3 skullPivot;
+
+        readonly Dictionary<string, AnchorBinding> anchorBindings = new Dictionary<string, AnchorBinding>(StringComparer.Ordinal);
+        readonly List<OptionalAccEntry> optionalAccessories = new List<OptionalAccEntry>();
+        readonly List<DonorAccMeshEntry> donorAccMeshes = new List<DonorAccMeshEntry>();
 
         public void Initialize(Mesh mesh, Vector3[] rawVertices, Vector3[] deltas, Vector3 pivot)
         {
@@ -43,6 +72,143 @@ namespace SekaiGacha
             fitDeltas = deltas;
             skullPivot = pivot;
             workVertices = rawVertices != null ? new Vector3[rawVertices.Length] : null;
+        }
+
+        // 在 ModelCombineSetup 挪动 Head 之前，趁 donorFaceRoot 仍在原始 bindpose 坐标系内，
+        // 预先采样 Head 及 a01..a10 头饰挂载点周围最近的 24 个头发顶点权重，供后续头饰零浮空跟踪。
+        public void CaptureBoneAnchors(SkinnedMeshRenderer donorHairSmr, Transform donorHead)
+        {
+            anchorBindings.Clear();
+            if (donorHairSmr == null || donorHead == null || baseVertices == null || baseVertices.Length == 0) return;
+
+            var candidates = new List<Transform> { donorHead };
+            foreach (var tr in donorHead.GetComponentsInChildren<Transform>(true))
+            {
+                if (tr == null || tr == donorHead) continue;
+                if (tr.name.Length >= 2 && tr.name[0] == 'a' && char.IsDigit(tr.name[1]))
+                {
+                    candidates.Add(tr);
+                }
+            }
+
+            Transform hairTr = donorHairSmr.transform;
+            for (int c = 0; c < candidates.Count; c++)
+            {
+                Transform bone = candidates[c];
+                if (anchorBindings.ContainsKey(bone.name)) continue;
+
+                Vector3 boneMeshPos = hairTr.InverseTransformPoint(bone.position);
+                Quaternion meshToBoneRot = Quaternion.Inverse(bone.rotation) * hairTr.rotation;
+
+                // a01/Head 位于颈根中心（y < 75mm），改采头顶冠区作为参考，避免误采样垂落发尾。
+                bool isCenterAnchor = boneMeshPos.y < 0.075f;
+                Vector3 queryPos = isCenterAnchor ? new Vector3(0f, 0.145f, 0.005f) : boneMeshPos;
+                float minY = isCenterAnchor ? 0.095f : 0.065f;
+                float sigma = isCenterAnchor ? 0.045f : 0.032f;
+
+                BuildNearestSamples(baseVertices, queryPos, minY, 24, sigma, out var idxs, out var wts);
+                if (idxs != null && idxs.Length > 0)
+                {
+                    anchorBindings[bone.name] = new AnchorBinding
+                    {
+                        MeshToBoneRot = meshToBoneRot,
+                        SampleIndices = idxs,
+                        SampleWeights = wts,
+                    };
+                }
+            }
+        }
+
+        // 为保留的来源发型专有 Acc（head_and_hair）克隆可读网格，并以宽核平滑权重跟随头发位移，
+        // 既避免硬质头饰扭曲变形，又能与拟合后的头发及 60fps 微调严格贴合。
+        public void RegisterDonorAccRenderer(SkinnedMeshRenderer accSmr)
+        {
+            if (accSmr == null || accSmr.sharedMesh == null || baseVertices == null || baseVertices.Length == 0) return;
+            Mesh cloned = UnityEngine.Object.Instantiate(accSmr.sharedMesh);
+            cloned.name = accSmr.sharedMesh.name + "_SwappedAcc";
+            if (!cloned.isReadable)
+            {
+                UnityEngine.Object.Destroy(cloned);
+                return;
+            }
+
+            Vector3[] accRaw = cloned.vertices;
+            int nAcc = accRaw.Length;
+            const int K = 6;
+            const float invTwoSigma2 = 1f / (2f * 0.045f * 0.045f);
+            var flatIdx = new int[nAcc * K];
+            var flatW = new float[nAcc * K];
+            var bestIdx = new int[K];
+            var bestD2 = new float[K];
+
+            for (int vi = 0; vi < nAcc; vi++)
+            {
+                Vector3 ap = accRaw[vi];
+                for (int k = 0; k < K; k++) { bestIdx[k] = 0; bestD2[k] = float.MaxValue; }
+
+                for (int hi = 0; hi < baseVertices.Length; hi++)
+                {
+                    Vector3 hp = baseVertices[hi];
+                    float dx = hp.x - ap.x;
+                    float dy = hp.y - ap.y;
+                    float dz = hp.z - ap.z;
+                    float d2 = dx * dx + dy * dy + dz * dz;
+                    if (d2 >= bestD2[K - 1]) continue;
+
+                    int pos = K - 1;
+                    while (pos > 0 && d2 < bestD2[pos - 1])
+                    {
+                        bestD2[pos] = bestD2[pos - 1];
+                        bestIdx[pos] = bestIdx[pos - 1];
+                        pos--;
+                    }
+                    bestD2[pos] = d2;
+                    bestIdx[pos] = hi;
+                }
+
+                float wSum = 0f;
+                int rowOff = vi * K;
+                for (int k = 0; k < K; k++)
+                {
+                    float w = Mathf.Exp(-bestD2[k] * invTwoSigma2);
+                    flatIdx[rowOff + k] = bestIdx[k];
+                    flatW[rowOff + k] = w;
+                    wSum += w;
+                }
+                if (wSum > 1e-6f)
+                {
+                    float inv = 1f / wSum;
+                    for (int k = 0; k < K; k++) flatW[rowOff + k] *= inv;
+                }
+                else
+                {
+                    flatW[rowOff] = 1f;
+                }
+            }
+
+            accSmr.sharedMesh = cloned;
+            donorAccMeshes.Add(new DonorAccMeshEntry
+            {
+                ClonedMesh = cloned,
+                BaseVerts = accRaw,
+                WorkVerts = new Vector3[nAcc],
+                SampleIndices = flatIdx,
+                SampleWeights = flatW,
+                K = K,
+            });
+        }
+
+        // 注册通用 head_optional 头饰（挂载在 a01..a10 或 Head 下），立刻并持续同步拟合后的头发表面位移。
+        public void RegisterOptionalAccessory(Transform accTransform, string attachBoneName)
+        {
+            if (accTransform == null || string.IsNullOrEmpty(attachBoneName)) return;
+            optionalAccessories.Add(new OptionalAccEntry
+            {
+                Target = accTransform,
+                BaseLocalPos = accTransform.localPosition,
+                BoneName = attachBoneName,
+            });
+            UpdateOptionalAccessories(logFirst: true);
         }
 
         public void ApplyTweaks(GachaHairTweaks tweaks)
@@ -80,6 +246,124 @@ namespace SekaiGacha
 
             clonedMesh.vertices = workVertices;
             clonedMesh.RecalculateBounds();
+
+            UpdateDonorAccMeshes();
+            UpdateOptionalAccessories(logFirst: false);
+        }
+
+        void UpdateDonorAccMeshes()
+        {
+            if (donorAccMeshes.Count == 0 || baseVertices == null || workVertices == null) return;
+            for (int e = 0; e < donorAccMeshes.Count; e++)
+            {
+                var entry = donorAccMeshes[e];
+                if (entry.ClonedMesh == null) continue;
+                int n = entry.BaseVerts.Length;
+                int K = entry.K;
+                for (int vi = 0; vi < n; vi++)
+                {
+                    Vector3 accDelta = Vector3.zero;
+                    int rowOff = vi * K;
+                    for (int k = 0; k < K; k++)
+                    {
+                        int hi = entry.SampleIndices[rowOff + k];
+                        float w = entry.SampleWeights[rowOff + k];
+                        accDelta += (workVertices[hi] - baseVertices[hi]) * w;
+                    }
+                    entry.WorkVerts[vi] = entry.BaseVerts[vi] + accDelta;
+                }
+                entry.ClonedMesh.vertices = entry.WorkVerts;
+                entry.ClonedMesh.RecalculateBounds();
+            }
+        }
+
+        void UpdateOptionalAccessories(bool logFirst)
+        {
+            if (optionalAccessories.Count == 0 || baseVertices == null || workVertices == null) return;
+            for (int i = 0; i < optionalAccessories.Count; i++)
+            {
+                var entry = optionalAccessories[i];
+                if (entry.Target == null) continue;
+                if (!anchorBindings.TryGetValue(entry.BoneName, out var binding))
+                {
+                    if (!anchorBindings.TryGetValue("Head", out binding)) continue;
+                }
+                Vector3 meanMeshDelta = Vector3.zero;
+                for (int s = 0; s < binding.SampleIndices.Length; s++)
+                {
+                    int hi = binding.SampleIndices[s];
+                    meanMeshDelta += (workVertices[hi] - baseVertices[hi]) * binding.SampleWeights[s];
+                }
+                Vector3 localDelta = binding.MeshToBoneRot * meanMeshDelta;
+                entry.Target.localPosition = entry.BaseLocalPos + localDelta;
+                if (logFirst && i == optionalAccessories.Count - 1)
+                {
+                    Debug.Log(
+                        $"GACHA_ACC_FOLLOW bone={entry.BoneName} " +
+                        $"meshDeltaMm=({meanMeshDelta.x * 1000f:F2},{meanMeshDelta.y * 1000f:F2},{meanMeshDelta.z * 1000f:F2}) " +
+                        $"localDeltaMm=({localDelta.x * 1000f:F2},{localDelta.y * 1000f:F2},{localDelta.z * 1000f:F2})"
+                    );
+                }
+            }
+        }
+
+        static void BuildNearestSamples(Vector3[] verts, Vector3 queryPos, float minY, int maxK, float sigma, out int[] outIdx, out float[] outW)
+        {
+            int kCount = Mathf.Min(maxK, verts.Length);
+            var bestIdx = new int[kCount];
+            var bestD2 = new float[kCount];
+            for (int k = 0; k < kCount; k++) { bestIdx[k] = -1; bestD2[k] = float.MaxValue; }
+
+            int found = 0;
+            for (int i = 0; i < verts.Length; i++)
+            {
+                Vector3 v = verts[i];
+                if (v.y < minY) continue;
+                float dx = v.x - queryPos.x;
+                float dy = v.y - queryPos.y;
+                float dz = v.z - queryPos.z;
+                float d2 = dx * dx + dy * dy + dz * dz;
+                if (d2 >= bestD2[kCount - 1]) continue;
+
+                int pos = kCount - 1;
+                while (pos > 0 && d2 < bestD2[pos - 1])
+                {
+                    bestD2[pos] = bestD2[pos - 1];
+                    bestIdx[pos] = bestIdx[pos - 1];
+                    pos--;
+                }
+                bestD2[pos] = d2;
+                bestIdx[pos] = i;
+                if (found < kCount) found++;
+            }
+
+            if (found == 0)
+            {
+                outIdx = Array.Empty<int>();
+                outW = Array.Empty<float>();
+                return;
+            }
+
+            outIdx = new int[found];
+            outW = new float[found];
+            float invTwoSigma2 = 1f / (2f * sigma * sigma);
+            float wSum = 0f;
+            for (int k = 0; k < found; k++)
+            {
+                outIdx[k] = bestIdx[k];
+                float w = Mathf.Exp(-bestD2[k] * invTwoSigma2);
+                outW[k] = w;
+                wSum += w;
+            }
+            if (wSum > 1e-6f)
+            {
+                float inv = 1f / wSum;
+                for (int k = 0; k < found; k++) outW[k] *= inv;
+            }
+            else
+            {
+                outW[0] = 1f;
+            }
         }
 
         void OnDestroy()
@@ -89,6 +373,14 @@ namespace SekaiGacha
                 UnityEngine.Object.Destroy(clonedMesh);
                 clonedMesh = null;
             }
+            for (int i = 0; i < donorAccMeshes.Count; i++)
+            {
+                if (donorAccMeshes[i].ClonedMesh != null)
+                    UnityEngine.Object.Destroy(donorAccMeshes[i].ClonedMesh);
+            }
+            donorAccMeshes.Clear();
+            optionalAccessories.Clear();
+            anchorBindings.Clear();
         }
     }
 
@@ -297,6 +589,16 @@ namespace SekaiGacha
                     donorHairSmr.sharedMesh = cloned;
                     runtime = newBody.GetComponent<GachaHairSwapRuntime>() ?? newBody.AddComponent<GachaHairSwapRuntime>();
                     runtime.Initialize(cloned, rawVerts, deltas, pivot);
+                    runtime.CaptureBoneAnchors(donorHairSmr, donorHead);
+                    if (!stripDonorAcc)
+                    {
+                        for (int k = 0; k < kept.Count; k++)
+                        {
+                            var kr = kept[k];
+                            if (kr == null || kr == targetFaceSmr || kr == donorHairSmr) continue;
+                            runtime.RegisterDonorAccRenderer(kr);
+                        }
+                    }
                     runtime.ApplyTweaks(initialTweaks);
 
                     Debug.Log(
