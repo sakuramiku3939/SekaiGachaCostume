@@ -84,9 +84,8 @@ public sealed class ConcertRenderingAdapter : ScriptableRendererFeature
             var cam = data.cameraData.camera;
             if (cam != null && cam.clearFlags == CameraClearFlags.SolidColor)
             {
-                cmd.SetRenderTarget(buffer.SekaiBufferColorHandle);
+                cmd.SetRenderTarget(buffer.SekaiBufferColorHandle.nameID);
                 cmd.ClearRenderTarget(false, true, cam.backgroundColor);
-                cmd.SetRenderTarget(buffer.SekaiBufferHandles, depth);
             }
             foreach(var handle in buffer.SekaiBufferHandles) cmd.SetGlobalTexture(handle.name,handle.nameID);
             context.ExecuteCommandBuffer(cmd);
