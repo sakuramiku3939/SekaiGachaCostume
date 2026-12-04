@@ -64,14 +64,19 @@ namespace SekaiGacha
                     hasSavedCameraState = true;
                 }
 
-                // 仅在相机尚未由检视控制器接管时，用 MainTimeline 首帧相机到头部的水平方向标定正脸朝向。
+                // 仅在相机尚未由检视控制器接管时标定正脸水平朝向：
+                // 按 PJSK Face bindpose 验证，Head 骨骼的 +Z (headAnchor.forward) 精确指向角色鼻尖正前方。
                 if (!Active && headAnchor != null)
                 {
-                    Vector3 flat = targetCamera.transform.position - headAnchor.position;
-                    flat.y = 0f;
-                    if (flat.sqrMagnitude > 0.0004f)
+                    Vector3 fwd = headAnchor.forward;
+                    fwd.y = 0f;
+                    if (fwd.sqrMagnitude > 0.0004f)
                     {
-                        baseFrontDir = flat.normalized;
+                        baseFrontDir = fwd.normalized;
+                    }
+                    else
+                    {
+                        baseFrontDir = Vector3.forward;
                     }
                 }
             }
@@ -379,11 +384,12 @@ namespace SekaiGacha
         {
             if (headAnchor != null && hipAnchor != null)
             {
-                Vector3 headPos = headAnchor.position + Vector3.up * 0.06f;
+                // 按 PJSK Face bindpose 验证：Head 局部坐标 (-0.0444, 0, 0.01) 精确对应眼鼻面部中心。
+                Vector3 headPos = headAnchor.TransformPoint(new Vector3(-0.0444f, 0f, 0.01f));
                 Vector3 bodyCenter = Vector3.Lerp(hipAnchor.position, headPos, 0.35f);
                 return Vector3.Lerp(bodyCenter, headPos, Mathf.Clamp01(focusHeightT));
             }
-            if (headAnchor != null) return headAnchor.position + Vector3.up * 0.06f;
+            if (headAnchor != null) return headAnchor.TransformPoint(new Vector3(-0.0444f, 0f, 0.01f));
             if (hipAnchor != null) return hipAnchor.position + Vector3.up * 0.52f;
             return new Vector3(0f, 1.38f, 0f);
         }

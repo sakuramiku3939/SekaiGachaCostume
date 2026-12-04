@@ -217,10 +217,15 @@ namespace SekaiGacha
                 }
                 targetFaceSmr.bones = remapped;
             }
-            targetFaceSmr.rootBone = donorHairSmr.rootBone != null ? donorHairSmr.rootBone : donorNeck;
+            // 供体 Hair 的 rootBone 往往是 Head，而 ModelCombineSetup 需要从 rootBone 向下找到 Neck 与 Head；
+            // 因此优先复用供体原 Face 的 rootBone（含 Neck -> Head），否则直接指向 donorNeck。
+            var donorFaceSmr = donorRenderers.FirstOrDefault(r => r.name.Equals("Face", StringComparison.OrdinalIgnoreCase));
+            Transform donorRootForFace = (donorFaceSmr != null && donorFaceSmr.rootBone != null && FindDeep(donorFaceSmr.rootBone, "Neck") != null)
+                ? donorFaceSmr.rootBone
+                : donorNeck;
+            targetFaceSmr.rootBone = donorRootForFace;
 
             // 将目标 Face 节点迁入供体根下，保持与供体原 Face 相同的局部变换。
-            var donorFaceSmr = donorRenderers.FirstOrDefault(r => r.name.Equals("Face", StringComparison.OrdinalIgnoreCase));
             Vector3 refPos = donorFaceSmr != null ? donorFaceSmr.transform.localPosition : Vector3.zero;
             Quaternion refRot = donorFaceSmr != null ? donorFaceSmr.transform.localRotation : Quaternion.identity;
             Vector3 refScale = donorFaceSmr != null ? donorFaceSmr.transform.localScale : Vector3.one;

@@ -171,9 +171,23 @@ namespace SekaiGacha
         }
         // 原版每次进入抽卡演出时重新实例化 MainTimeline 和各揭卡特效（ScreenLayerGachaAnimation 的加载流程），
         // 离开时 Release 全部销毁。这里每次抽卡前销毁上一次的实例并重新实例化，相机等都从 prefab 的初始状态开始。
+        void DestroyMainSafely()
+        {
+            if (!main) return;
+            foreach (var dir in main.GetComponentsInChildren<PlayableDirector>(true))
+            {
+                if (dir)
+                {
+                    SetDirectorSpeed(dir, 1.0);
+                    dir.Stop();
+                }
+            }
+            Destroy(main);
+            main = null;
+        }
         void CreateStage()
         {
-            if (main) Destroy(main);
+            DestroyMainSafely();
             foreach (var effect in effects) if (effect) Destroy(effect);
             effects.Clear();
             reveals.Clear();
@@ -373,8 +387,9 @@ namespace SekaiGacha
             {
                 if (!costumeLoader.IsLoadedFor(activeCostume))
                 {
-                    if (studioActive) studioCamera.Deactivate();
-                    if (main) { Destroy(main); main = null; yield return null; }
+                    studioActive = false;
+                    studioCamera.Deactivate();
+                    if (main) { DestroyMainSafely(); yield return null; }
                     stageFresh = false;
                     yield return costumeLoader.EnsureLoaded(activeCostume);
                     if (!string.IsNullOrEmpty(costumeLoader.LastError))
@@ -385,8 +400,9 @@ namespace SekaiGacha
             {
                 if (main && !string.IsNullOrEmpty(appliedCostumeKey))
                 {
-                    if (studioActive) studioCamera.Deactivate();
-                    Destroy(main); main = null; stageFresh = false; yield return null;
+                    studioActive = false;
+                    studioCamera.Deactivate();
+                    DestroyMainSafely(); stageFresh = false; yield return null;
                 }
                 costumeLoader.UnloadBundles();
             }
@@ -395,7 +411,8 @@ namespace SekaiGacha
             bool needRebuild = main == null || forceReload || desiredKey != appliedCostumeKey || (!wasStudio && !stageFresh);
             if (needRebuild)
             {
-                if (studioActive) studioCamera.Deactivate();
+                studioActive = false;
+                studioCamera.Deactivate();
                 CreateStage();
                 stageFresh = false;
                 yield return Resources.UnloadUnusedAssets();
@@ -420,15 +437,27 @@ namespace SekaiGacha
                 director.Play();
                 director.Evaluate();
             }
+            ApplyStudioSceneVisibility(main, studioShowEffects);
 
             // 等待一帧让 Timeline 相机与 CharacterModel/SpringBone 完成首帧位置求值
             yield return null;
 
             var postEffect = main.GetComponentInChildren<Sekai.Core.Graphics.PostEffectV2>(true);
-            var cam = (postEffect != null ? postEffect.GetComponent<Camera>() : null) ?? main.GetComponentInChildren<Camera>(true);
-            Transform bodyNode = main.transform.Find("Character/body");
-            Transform headNode = FindDeepTransform(bodyNode, "Head");
-            Transform hipNode = FindDeepTransform(bodyNode, "Hip");
+            var cam = (postEffect != null ? postEffect.GetComponentInChildren<Camera>(true) : null) ?? main.GetComponentInChildren<Camera>(true);
+            // CharacterModel.Setup() 会把 Character/body 改名为 CharacterModel，因此优先通过 CharacterModel 定位骨骼。
+            var charModel = main.GetComponentInChildren<Sekai.Core.CharacterModel>(true);
+            Transform charRoot = charModel != null ? charModel.transform : main.transform.Find("Character");
+            Transform headNode = (charModel != null && charModel.HeadJoint != null)
+                ? charModel.HeadJoint.transform
+                : FindDeepTransform(charRoot, "Head");
+            Transform hipNode = (charModel != null && charModel.Hip != null)
+                ? charModel.Hip.transform
+                : FindDeepTransform(charRoot, "Hip");
+            Debug.Log(
+                $"GACHA_STUDIO_ANCHOR head={(headNode != null ? headNode.position.ToString("F2") : "null")} " +
+                $"hip={(hipNode != null ? hipNode.position.ToString("F2") : "null")} " +
+                $"fwd={(headNode != null ? headNode.forward.ToString("F2") : "null")}"
+            );
             bool preserveAngle = wasStudio && string.IsNullOrEmpty(cameraPreset);
             studioCamera.Activate(cam, headNode, hipNode, preserveAngle);
             if (!string.IsNullOrEmpty(cameraPreset))
@@ -537,7 +566,7 @@ namespace SekaiGacha
             {
                 if (!costumeLoader.IsLoadedFor(activeCostume))
                 {
-                    if (main) { Destroy(main); main = null; yield return null; }
+                    if (main) { DestroyMainSafely(); yield return null; }
                     stageFresh = false;
                     yield return costumeLoader.EnsureLoaded(activeCostume);
                     if (!string.IsNullOrEmpty(costumeLoader.LastError))
@@ -546,7 +575,7 @@ namespace SekaiGacha
             }
             else if (costumeLoader != null)
             {
-                if (main && !string.IsNullOrEmpty(appliedCostumeKey)) { Destroy(main); main = null; stageFresh = false; yield return null; }
+                if (main && !string.IsNullOrEmpty(appliedCostumeKey)) { DestroyMainSafely(); stageFresh = false; yield return null; }
                 costumeLoader.UnloadBundles();
             }
             if (!stageFresh) CreateStage();
