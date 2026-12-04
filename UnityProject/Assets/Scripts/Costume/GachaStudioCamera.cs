@@ -43,7 +43,7 @@ namespace SekaiGacha
         Vector3 lastMousePos;
         float lastPinchDist;
 
-        public void Activate(Camera cam, Transform head, Transform hip, bool preserveAngle)
+        public void Activate(Camera cam, Transform head, Transform hip, bool preserveAngle, Transform frontRef = null)
         {
             if (targetCamera != null && targetCamera != cam && hasSavedCameraState)
             {
@@ -65,10 +65,11 @@ namespace SekaiGacha
                 }
 
                 // 仅在相机尚未由检视控制器接管时标定正脸水平朝向：
-                // 按 PJSK Face bindpose 验证，Head 骨骼的 +Z (headAnchor.forward) 精确指向角色鼻尖正前方。
-                if (!Active && headAnchor != null)
+                // 换装间待机模式下优先采用角色根节点正前向（避免登场动作初期歪头偏移）；其余沿用 Head.forward。
+                Transform orientSrc = frontRef != null ? frontRef : headAnchor;
+                if (!Active && orientSrc != null)
                 {
-                    Vector3 fwd = headAnchor.forward;
+                    Vector3 fwd = orientSrc.forward;
                     fwd.y = 0f;
                     if (fwd.sqrMagnitude > 0.0004f)
                     {

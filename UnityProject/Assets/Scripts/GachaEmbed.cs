@@ -267,6 +267,7 @@ namespace SekaiGacha
                 HairFitDeltaUrl = (string)urls["hairFitDelta"] ?? "",
                 DonorHairPosXMainUrl = (string)urls["donorHairPosXMain"] ?? "",
                 DonorHairPosXShadowUrl = (string)urls["donorHairPosXShadow"] ?? "",
+                IdleMotionUrl = (string)urls["idleMotion"] ?? "",
                 StripExtraCurves = stripExtra,
                 StripDonorAcc = stripDonorAcc,
                 HairTweaks = tweaks,
@@ -297,10 +298,15 @@ namespace SekaiGacha
         void HandleStudio(JObject message)
         {
             bool? active = message["active"]?.Type == JTokenType.Boolean ? (bool?)message["active"] : null;
+            string mode = message["mode"]?.Type == JTokenType.String ? (string)message["mode"] : null;
+            string backdrop = message["backdrop"]?.Type == JTokenType.String ? (string)message["backdrop"] : null;
             string cameraPreset = message["camera"]?.Type == JTokenType.String ? (string)message["camera"] : null;
             bool? paused = message["paused"]?.Type == JTokenType.Boolean ? (bool?)message["paused"] : null;
             bool? turntable = message["turntable"]?.Type == JTokenType.Boolean ? (bool?)message["turntable"] : null;
             bool? showEffects = message["showEffects"]?.Type == JTokenType.Boolean ? (bool?)message["showEffects"] : null;
+            bool? playIntro = message["playIntro"]?.Type == JTokenType.Boolean ? (bool?)message["playIntro"] : null;
+            bool replayIntro = message["replayIntro"]?.Type == JTokenType.Boolean && (bool)message["replayIntro"];
+            bool jumpLoop = message["jumpLoop"]?.Type == JTokenType.Boolean && (bool)message["jumpLoop"];
             bool forceReload = message["reload"]?.Type == JTokenType.Boolean && (bool)message["reload"];
 
             if (active == false)
@@ -312,10 +318,18 @@ namespace SekaiGacha
             if (active == true || !app.StudioActive)
             {
                 if (!app.CanPlay) { Reject("busy", "演出正在进行"); return; }
-                app.EnterStudioPreview(cameraPreset, paused, turntable, showEffects, forceReload);
+                app.EnterStudioPreview(cameraPreset, paused, turntable, showEffects, forceReload, mode, backdrop, playIntro);
                 return;
             }
 
+            if (!string.IsNullOrEmpty(mode))
+            {
+                if (!app.CanPlay) { Reject("busy", "演出正在进行"); return; }
+                app.EnterStudioPreview(cameraPreset, paused, turntable, showEffects, forceReload, mode, backdrop, playIntro);
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(backdrop)) app.SetStudioBackdrop(backdrop);
             if (!string.IsNullOrEmpty(cameraPreset)) app.SetStudioCamera(cameraPreset);
             float? yaw = ReadOptionalFloat(message["yaw"]);
             float? pitch = ReadOptionalFloat(message["pitch"]);
@@ -325,6 +339,8 @@ namespace SekaiGacha
             if (paused.HasValue) app.SetStudioPaused(paused.Value);
             if (turntable.HasValue) app.SetStudioTurntable(turntable.Value);
             if (showEffects.HasValue) app.SetStudioShowEffects(showEffects.Value);
+            if (replayIntro) app.ReplayIdleIntro();
+            else if (jumpLoop) app.JumpIdleLoop();
         }
 
         static float? ReadOptionalFloat(JToken token)

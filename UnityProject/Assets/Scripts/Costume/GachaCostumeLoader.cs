@@ -33,6 +33,7 @@ namespace SekaiGacha
         public string HairFitDeltaUrl = "";
         public string DonorHairPosXMainUrl = "";
         public string DonorHairPosXShadowUrl = "";
+        public string IdleMotionUrl = "";
         public bool StripExtraCurves = true;
         public bool StripDonorAcc = true;
         public GachaHairTweaks HairTweaks = GachaHairTweaks.Default;
@@ -50,7 +51,8 @@ namespace SekaiGacha
                 DonorHairUrl ?? "",
                 HairFitDeltaUrl ?? "",
                 DonorHairPosXMainUrl ?? "",
-                DonorHairPosXShadowUrl ?? "");
+                DonorHairPosXShadowUrl ?? "",
+                IdleMotionUrl ?? "");
 
         public string SpecKey =>
             $"{CharacterId}|{Unit}|{HeightMeters:F4}|{FaceId}|{AccessoryPart}|{StripExtraCurves}|{StripDonorAcc}|{BundleCacheKey}|" +
@@ -76,6 +78,7 @@ namespace SekaiGacha
         AssetBundle accessoryBundle;
         AssetBundle accessoryColorBundle;
         AssetBundle donorHairBundle;
+        AssetBundle idleMotionBundle;
         byte[] hairFitDeltaBytes;
         Texture2D donorHairPosXMainTex;
         Texture2D donorHairPosXShadowTex;
@@ -84,6 +87,7 @@ namespace SekaiGacha
 
         public string LastError { get; private set; }
         public GachaHairSwapRuntime ActiveHairRuntime { get; private set; }
+        public AssetBundle IdleMotionBundle => idleMotionBundle;
 
         public bool IsLoadedFor(GachaCostumeSpec spec)
         {
@@ -110,6 +114,7 @@ namespace SekaiGacha
             UnloadSingle(ref accessoryBundle);
             UnloadSingle(ref accessoryColorBundle);
             UnloadSingle(ref donorHairBundle);
+            UnloadSingle(ref idleMotionBundle);
             hairFitDeltaBytes = null;
             DestroyTexture(ref donorHairPosXMainTex);
             DestroyTexture(ref donorHairPosXShadowTex);
@@ -164,18 +169,18 @@ namespace SekaiGacha
             UnloadBundles();
             Debug.Log("GACHA_COSTUME_LOAD_START char=" + spec.CharacterId + " unit=" + spec.Unit);
 
-            AssetBundle loadedBody = null, loadedBodyColor = null, loadedFace = null, loadedAcc = null, loadedAccColor = null, loadedDonorHair = null;
+            AssetBundle loadedBody = null, loadedBodyColor = null, loadedFace = null, loadedAcc = null, loadedAccColor = null, loadedDonorHair = null, loadedIdleMotion = null;
             byte[] loadedFitDelta = null;
             Texture2D loadedPosXMain = null, loadedPosXShadow = null;
 
             yield return DownloadBundle(spec.BodyUrl, "body", b => loadedBody = b);
-            if (loadedBody == null) { LastError = LastError ?? "body bundle 加载失败"; CleanupTemp(loadedBody, loadedBodyColor, loadedFace, loadedAcc, loadedAccColor, loadedDonorHair); yield break; }
+            if (loadedBody == null) { LastError = LastError ?? "body bundle 加载失败"; CleanupTemp(loadedBody, loadedBodyColor, loadedFace, loadedAcc, loadedAccColor, loadedDonorHair, loadedIdleMotion); yield break; }
 
             if (!string.IsNullOrEmpty(spec.BodyColorUrl))
                 yield return DownloadBundle(spec.BodyColorUrl, "bodyColor", b => loadedBodyColor = b);
 
             yield return DownloadBundle(spec.FaceUrl, "face", b => loadedFace = b);
-            if (loadedFace == null) { LastError = LastError ?? "face bundle 加载失败"; CleanupTemp(loadedBody, loadedBodyColor, loadedFace, loadedAcc, loadedAccColor, loadedDonorHair); yield break; }
+            if (loadedFace == null) { LastError = LastError ?? "face bundle 加载失败"; CleanupTemp(loadedBody, loadedBodyColor, loadedFace, loadedAcc, loadedAccColor, loadedDonorHair, loadedIdleMotion); yield break; }
 
             if (!string.IsNullOrEmpty(spec.AccessoryUrl))
             {
@@ -190,7 +195,7 @@ namespace SekaiGacha
                 if (loadedDonorHair == null)
                 {
                     LastError = LastError ?? "donorHair bundle 加载失败";
-                    CleanupTemp(loadedBody, loadedBodyColor, loadedFace, loadedAcc, loadedAccColor, loadedDonorHair);
+                    CleanupTemp(loadedBody, loadedBodyColor, loadedFace, loadedAcc, loadedAccColor, loadedDonorHair, loadedIdleMotion);
                     yield break;
                 }
                 if (!string.IsNullOrEmpty(spec.HairFitDeltaUrl))
@@ -201,17 +206,29 @@ namespace SekaiGacha
                     yield return DownloadPngTexture(spec.DonorHairPosXShadowUrl, "donorHairPosXShadow", t => loadedPosXShadow = t);
             }
 
+            if (!string.IsNullOrEmpty(spec.IdleMotionUrl))
+            {
+                string prevErr = LastError;
+                yield return DownloadBundle(spec.IdleMotionUrl, "idleMotion", b => loadedIdleMotion = b);
+                if (loadedIdleMotion == null)
+                {
+                    Debug.LogWarning("GACHA_IDLE_MOTION_OPTIONAL_FAIL " + LastError);
+                    LastError = prevErr;
+                }
+            }
+
             bodyBundle = loadedBody;
             bodyColorBundle = loadedBodyColor;
             faceBundle = loadedFace;
             accessoryBundle = loadedAcc;
             accessoryColorBundle = loadedAccColor;
             donorHairBundle = loadedDonorHair;
+            idleMotionBundle = loadedIdleMotion;
             hairFitDeltaBytes = loadedFitDelta;
             donorHairPosXMainTex = loadedPosXMain;
             donorHairPosXShadowTex = loadedPosXShadow;
             loadedBundleKey = spec.BundleCacheKey;
-            Debug.Log("GACHA_COSTUME_LOAD_OK char=" + spec.CharacterId + " acc=" + (accessoryBundle != null) + " donorHair=" + (donorHairBundle != null));
+            Debug.Log("GACHA_COSTUME_LOAD_OK char=" + spec.CharacterId + " acc=" + (accessoryBundle != null) + " donorHair=" + (donorHairBundle != null) + " idleMotion=" + (idleMotionBundle != null));
         }
 
         IEnumerator DownloadBytes(string url, string label, Action<byte[]> onLoaded)
@@ -324,7 +341,7 @@ namespace SekaiGacha
             onLoaded(null);
         }
 
-        public bool ApplyToMainTimeline(GameObject mainRoot, GachaCostumeSpec spec, GachaResources resources)
+        public bool ApplyToMainTimeline(GameObject mainRoot, GachaCostumeSpec spec, GachaResources resources, bool flattenPositionOffset = true)
         {
             if (!mainRoot || !IsLoadedFor(spec) || resources == null) return false;
 
@@ -380,7 +397,7 @@ namespace SekaiGacha
                 {
                     var donorFacePrefab = LoadPrefab(donorHairBundle, new[] { "face" }, skipNames: null);
                     if (donorFacePrefab == null)
-                        throw new InvalidOperationException("供体发型 bundle 缺少 face prefab");
+                        throw new InvalidOperationException("来源发型 bundle 缺少 face prefab");
 
                     tempDonorFace = UnityEngine.Object.Instantiate(donorFacePrefab, characterContainer, false);
                     tempDonorFace.name = "__temp_donor_face__";
@@ -419,7 +436,10 @@ namespace SekaiGacha
 
                 // 官方 ModelUtility 拼装链路
                 ModelCombineSetup(faceRenderers, faceMain, bodyRenderer);
-                FlattenPositionOffset(newBody);
+                if (flattenPositionOffset)
+                    FlattenPositionOffset(newBody);
+                else
+                    EnsurePositionOffset(newBody);
                 SpringBoneSetup(newBody);
                 ConstraintSetup(newBody, spec.HeightMeters);
 
@@ -729,6 +749,46 @@ namespace SekaiGacha
             hip.localRotation = lr;
             hip.localScale = ls;
             Debug.Log("GACHA_COSTUME_FLATTENED_POSITION_OFFSET");
+        }
+
+        // 官方换装间待机动画（character/motion/costume_setting/*）绑定的骨骼路径为 Position/PositionOffset/Hip/...；
+        // 对旧版无 PositionOffset 的身体补建一层 PositionOffset，确保 171 条骨骼曲线 100% 命中。
+        public static void EnsurePositionOffset(GameObject bodyRoot)
+        {
+            if (bodyRoot == null) return;
+            Transform position = bodyRoot.transform.Find("Position");
+            if (position == null) return;
+            Transform posOffset = position.Find("PositionOffset");
+            Transform directHip = position.Find("Hip");
+            if (posOffset != null)
+            {
+                if (directHip != null && posOffset.Find("Hip") == null)
+                {
+                    Vector3 lp = directHip.localPosition;
+                    Quaternion lr = directHip.localRotation;
+                    Vector3 ls = directHip.localScale;
+                    directHip.SetParent(posOffset, false);
+                    directHip.localPosition = lp;
+                    directHip.localRotation = lr;
+                    directHip.localScale = ls;
+                }
+                return;
+            }
+            if (directHip == null) return;
+            var offsetGo = new GameObject("PositionOffset");
+            Transform offsetTr = offsetGo.transform;
+            offsetTr.SetParent(position, false);
+            offsetTr.localPosition = Vector3.zero;
+            offsetTr.localRotation = Quaternion.identity;
+            offsetTr.localScale = Vector3.one;
+            Vector3 hlp = directHip.localPosition;
+            Quaternion hlr = directHip.localRotation;
+            Vector3 hls = directHip.localScale;
+            directHip.SetParent(offsetTr, false);
+            directHip.localPosition = hlp;
+            directHip.localRotation = hlr;
+            directHip.localScale = hls;
+            Debug.Log("GACHA_COSTUME_ENSURED_POSITION_OFFSET");
         }
 
         static void SpringBoneSetup(GameObject model)

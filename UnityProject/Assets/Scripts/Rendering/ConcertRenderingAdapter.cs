@@ -47,7 +47,8 @@ public sealed class ConcertRenderingAdapter : ScriptableRendererFeature
         renderer.EnqueuePass(prepare);
         renderer.EnqueuePass(outline);
         foreach (var draw in draws) renderer.EnqueuePass(draw);
-        if (data.cameraData.camera.GetComponent<Sekai.Core.Graphics.PostEffectV2>()) { renderer.EnqueuePass(originalPost); renderer.EnqueuePass(finalFade); }
+        var post = data.cameraData.camera.GetComponent<Sekai.Core.Graphics.PostEffectV2>();
+        if (post != null && post.isActiveAndEnabled) { renderer.EnqueuePass(originalPost); renderer.EnqueuePass(finalFade); }
         else renderer.EnqueuePass(resolve);
     }
     public override void SetupRenderPasses(ScriptableRenderer renderer, in RenderingData data)
@@ -55,7 +56,8 @@ public sealed class ConcertRenderingAdapter : ScriptableRendererFeature
         prepare.depth = renderer.cameraDepthTargetHandle;
         resolve.target = renderer.cameraColorTargetHandle;
         finalFade.target = renderer.cameraColorTargetHandle;
-        if (data.cameraData.camera.GetComponent<Sekai.Core.Graphics.PostEffectV2>())
+        var post = data.cameraData.camera.GetComponent<Sekai.Core.Graphics.PostEffectV2>();
+        if (post != null && post.isActiveAndEnabled)
             originalPost.Setup(RenderPassEvent.BeforeRenderingPostProcessing, buffer, data.cameraData.cameraTargetDescriptor, buffer.SekaiBufferColorHandle, renderer.cameraColorTargetHandle);
         // 原版 SekaiDrawObjectsRendererFeature.SetupRenderPass 传入渲染器数据的默认模板状态（m_DefaultStencilState，
         // LiveRenderer 的 overrideStencilState 为 0，即不覆盖），各材质用自己的模板设置。
@@ -79,6 +81,13 @@ public sealed class ConcertRenderingAdapter : ScriptableRendererFeature
         public override void Execute(ScriptableRenderContext context, ref RenderingData data)
         {
             var cmd=CommandBufferPool.Get();
+            var cam = data.cameraData.camera;
+            if (cam != null && cam.clearFlags == CameraClearFlags.SolidColor)
+            {
+                cmd.SetRenderTarget(buffer.SekaiBufferColorHandle);
+                cmd.ClearRenderTarget(false, true, cam.backgroundColor);
+                cmd.SetRenderTarget(buffer.SekaiBufferHandles, depth);
+            }
             foreach(var handle in buffer.SekaiBufferHandles) cmd.SetGlobalTexture(handle.name,handle.nameID);
             context.ExecuteCommandBuffer(cmd);
             CommandBufferPool.Release(cmd);
