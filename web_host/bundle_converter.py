@@ -307,7 +307,11 @@ class OfficialAssetManager:
         stamp_unity_version: bool = False,
     ) -> tuple[Path, dict[str, object]]:
         clean = bundle_name.strip().lstrip("/")
-        if not (clean.startswith("live_pv/model/characterv2/") or clean.startswith("live_pv/model/character/")):
+        if not (
+            clean.startswith("live_pv/model/characterv2/")
+            or clean.startswith("live_pv/model/character/")
+            or clean.startswith("character/motion/costume_setting/")
+        ):
             raise ValueError(f"unsupported bundle prefix: {clean}")
 
         ver, _ahash = self._asset_version_key()

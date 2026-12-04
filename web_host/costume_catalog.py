@@ -49,6 +49,22 @@ UNIT_LABELS = {
     "school_refusal": "25時、ナイトコードで。",
 }
 
+# 官方换装间待机动作（character/motion/costume_setting/{slot:02d}_00）：
+# 初音ミク（id=21）按 6 个附属组合分别对应 21_00 与 27_00..31_00，其余角色对应各自 id。
+MIKU_UNIT_MOTION_SLOTS = {
+    "piapro": 21,
+    "light_sound": 27,
+    "idol": 28,
+    "street": 29,
+    "theme_park": 30,
+    "school_refusal": 31,
+}
+
+
+def body_group_for_figure(figure: str) -> str:
+    """按体态性别分组：mens 与 boys（镜音连 id=23）同归 male，ladies 归 female。"""
+    return "male" if str(figure or "").strip().lower() in ("mens", "boys") else "female"
+
 
 class CostumeCatalog:
     def __init__(self, master_dir: Path, assets: OfficialAssetManager) -> None:
@@ -288,6 +304,24 @@ class CostumeCatalog:
             f"live_pv/model/character/color_variation/head_optional/{opt_bundle}/{color_name}",
         ])
 
+    def _resolve_idle_motion_bundle(
+        self,
+        character: dict[str, Any],
+        character_id: int,
+        unit: str,
+    ) -> str | None:
+        candidates: list[str] = []
+        if int(character_id) == 21:
+            slot = MIKU_UNIT_MOTION_SLOTS.get(unit, 21)
+            candidates.append(f"character/motion/costume_setting/{slot:02d}_00")
+            if slot != 21:
+                candidates.append("character/motion/costume_setting/21_00")
+        elif int(character_id) > 0:
+            candidates.append(f"character/motion/costume_setting/{int(character_id):02d}_00")
+        group = body_group_for_figure(str(character.get("figure") or "ladies"))
+        candidates.append(f"character/motion/costume_setting/{'mens' if group == 'male' else 'ladies'}")
+        return self._first_existing(candidates)
+
     def list_characters(self) -> list[dict[str, Any]]:
         result = []
         for cid in sorted(self.characters.keys()):
@@ -315,11 +349,13 @@ class CostumeCatalog:
                     ],
                     "defaultOutfit": self.default_outfit_by_char_unit.get((cid, u), {}),
                 })
+            figure = str(c.get("figure") or "ladies")
             result.append({
                 "id": cid,
                 "name": full_name,
                 "height": float(c.get("height") or 158.0),
-                "figure": str(c.get("figure") or "ladies"),
+                "figure": figure,
+                "bodyGroup": body_group_for_figure(figure),
                 "breastSize": str(c.get("breastSize") or "none"),
                 "units": unit_items,
             })
@@ -447,10 +483,13 @@ class CostumeCatalog:
         face_parts = face_bundle.split("/")
         face_id = f"{face_parts[4]}/{face_parts[5]}" if len(face_parts) >= 6 else face_source_name
 
+        idle_motion_bundle = self._resolve_idle_motion_bundle(character, character_id, unit)
+
         return {
             "characterId": character_id,
             "unit": unit,
             "characterName": f"{character.get('firstName') or ''}{character.get('givenName') or ''}".strip(),
+            "bodyGroup": body_group_for_figure(str(character.get("figure") or "ladies")),
             "heightMeters": round(float(character.get("height") or 158.0) * 0.01, 4),
             "skinColors": [
                 str(unit_info.get("skinColorCode") or "#FEF6EC"),
@@ -466,6 +505,7 @@ class CostumeCatalog:
                 "face": face_bundle,
                 "accessory": accessory_bundle or "",
                 "accessoryColor": accessory_color_bundle or "",
+                "idleMotion": idle_motion_bundle or "",
             },
         }
 

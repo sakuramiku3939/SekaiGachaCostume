@@ -137,6 +137,25 @@
       border: 1px solid rgba(57,197,187,0.3); border-radius: 6px; padding: 4px 8px; flex-shrink: 0;
     }
     .slot-dim { opacity: 0.62; }
+    .slot-card.slot-disabled,
+    .slot-card:disabled {
+      opacity: 0.42;
+      filter: grayscale(0.85);
+      cursor: not-allowed;
+      pointer-events: none;
+      background: #0d111a;
+      border-style: dashed;
+    }
+    .inline-tag {
+      font-size: 10px;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: rgba(57,197,187,0.14);
+      color: var(--accent);
+      border: 1px solid rgba(57,197,187,0.3);
+      margin-left: 4px;
+      font-weight: 600;
+    }
 
     /* 快捷染色条 */
     .dye-strip { display: flex; gap: 5px; padding-left: 4px; flex-wrap: wrap; }
@@ -384,15 +403,8 @@
       font-size: 10px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
 
-    /* 跨角色发型移植面板与 360° 动态检视浮动栏 */
+    /* 跨角色发型移植面板与 3D 展示浮动栏 */
     .hs-card { border-color: rgba(57, 197, 187, 0.35); background: rgba(57, 197, 187, 0.04); }
-    .hs-preset-row { display: flex; flex-wrap: wrap; gap: 5px; }
-    .hs-preset-chip {
-      padding: 4px 8px; border-radius: 7px; font-size: 11px; font-weight: 600;
-      background: #141b29; color: #c7d6ee; border: 1px solid #2b3850; cursor: pointer;
-    }
-    .hs-preset-chip:hover { border-color: var(--accent); color: var(--accent); background: #162632; }
-    .hs-preset-chip.active { border-color: var(--accent); color: #091514; background: var(--accent); }
     .hs-body { display: none; flex-direction: column; gap: 8px; }
     .hs-body.open { display: flex; }
     .hs-metrics {
@@ -487,7 +499,7 @@
                 <div class="slot-title" id="slotHairTitle">加载中…</div>
                 <div class="slot-sub" id="slotHairSub"></div>
               </div>
-              <span class="slot-btn">选图 ›</span>
+              <span class="slot-btn" id="slotHairAction">选图 ›</span>
             </button>
           </div>
 
@@ -529,21 +541,31 @@
       </div>
 
       <div class="card hs-card">
-        <h2>2. 跨角色发型移植（A 发型 → B 角色 + 自动染为 B 发色）</h2>
+        <h2>2. 跨角色发型移植（来源发型 → 当前角色）<span id="donorGenderBadge" class="inline-tag">仅同形体</span></h2>
         <label class="checkbox">
           <input id="enableHairSwap" type="checkbox" />
           启用跨角色发型移植（保留原版 SpringBone 物理）
         </label>
-        <div class="hs-preset-row" id="hairSwapPresets"></div>
         <div class="hs-body" id="hairSwapBody">
           <div class="row">
-            <label>供体角色（借用其发型 A）
+            <label>来源角色
               <select id="donorCharSelect"></select>
             </label>
+            <label>来源组合（Unit）
+              <select id="donorUnitSelect"></select>
+            </label>
           </div>
-          <label>供体发型款式
-            <select id="donorHairSelect"></select>
-          </label>
+          <div class="slot-wrap">
+            <button type="button" class="slot-card" id="slotDonorHairBtn">
+              <div class="slot-thumb" id="slotDonorHairThumb">发型</div>
+              <div class="slot-info">
+                <div class="slot-kicker"><span>来源发型 (Hair)</span><span id="slotDonorHairMeta"></span></div>
+                <div class="slot-title" id="slotDonorHairTitle">加载中…</div>
+                <div class="slot-sub" id="slotDonorHairSub"></div>
+              </div>
+              <span class="slot-btn">选图 ›</span>
+            </button>
+          </div>
           <div class="row">
             <label>额头刘海投影
               <select id="hsForeheadMode">
@@ -555,11 +577,11 @@
           </div>
           <label class="checkbox">
             <input id="hsDyeEnabled" type="checkbox" checked />
-            自动将供体发型染为目标角色 B 的发色（OKLab 渐变/单色）
+            自动将来源发型染为当前角色发色（OKLab 渐变/单色）
           </label>
           <label class="checkbox">
             <input id="hsStripAcc" type="checkbox" checked />
-            去除供体发型内置发饰（Acc）并清理接触压痕
+            去除来源发型内置发饰（Acc）并清理接触压痕
           </label>
           <div class="hs-metrics" id="hsMetricsBox"></div>
           <details class="tweak-details">
@@ -580,9 +602,12 @@
       </div>
 
       <div class="card">
-        <h2>3. 360° 动态检视 & 抽卡演出控制</h2>
+        <h2>3. 3D 展示方式 & 抽卡演出控制</h2>
         <div class="row">
-          <button type="button" class="studio-btn" id="studioBtn">🌀 360° 动态检视</button>
+          <button type="button" class="studio-btn" id="idleStudioBtn" title="Haruki-3D 风格官方换装间登场+待机循环，睁眼眨眼与清爽打光">💃 换装间待机展示</button>
+          <button type="button" class="secondary" id="studioBtn" title="抽卡祈祷姿态 360° 自由检视">🙏 抽卡祈祷检视</button>
+        </div>
+        <div class="row">
           <button class="primary" id="playBtn">▶ 开始抽卡演出</button>
         </div>
         <div class="row">
@@ -652,19 +677,25 @@
         <button type="button" class="rec-shot-mini" id="recOverlayShotBtn">📸 截图</button>
         <button type="button" class="rec-stop-mini" id="recOverlayStopBtn">⏹ 结束并保存</button>
       </div>
-      <div class="studio-hint" id="studioHint">🖱 左键拖拽 360° 旋转 · 右键/Shift 平移 · 滚轮缩放 · 实机呼吸 + SpringBone 物理</div>
+      <div class="studio-hint" id="studioHint">💃 换装间待机展示 · 左键拖拽 360° 旋转 · 右键/Shift 平移 · 滚轮缩放</div>
       <div class="studio-hud" id="studioHud">
         <div class="studio-bar" id="studioCamBar">
-          <button type="button" class="studio-cam-btn active" data-cam="face_front">正脸</button>
+          <button type="button" class="studio-cam-btn" data-cam="face_front">正脸</button>
           <button type="button" class="studio-cam-btn" data-cam="face_closeup">刘海特写</button>
           <button type="button" class="studio-cam-btn" data-cam="face_34_l">左 3/4</button>
           <button type="button" class="studio-cam-btn" data-cam="face_34_r">右 3/4</button>
           <button type="button" class="studio-cam-btn" data-cam="side_l">侧面</button>
           <button type="button" class="studio-cam-btn" data-cam="back">后脑勺</button>
           <button type="button" class="studio-cam-btn" data-cam="top">头顶</button>
-          <button type="button" class="studio-cam-btn" data-cam="bust">半身</button>
+          <button type="button" class="studio-cam-btn active" data-cam="bust">半身</button>
           <button type="button" class="studio-cam-btn" data-cam="full">全身</button>
+        </div>
+        <div class="studio-bar" id="studioCtrlBar">
+          <button type="button" class="studio-cam-btn active" id="studioModeIdleBtn">💃 待机动作</button>
+          <button type="button" class="studio-cam-btn" id="studioModeGachaBtn">🙏 抽卡祈祷</button>
           <span class="studio-sep"></span>
+          <button type="button" class="studio-cam-btn" id="studioReplayIntroBtn">🎬 重播登场</button>
+          <button type="button" class="studio-cam-btn" id="studioBackdropBtn">🎨 背景: 灰蓝</button>
           <button type="button" class="studio-cam-btn" id="studioPauseBtn">⏸ 暂停</button>
           <button type="button" class="studio-cam-btn" id="studioTurnBtn">🔄 转盘</button>
           <button type="button" class="studio-cam-btn" id="studioFxBtn">✨ 特效</button>
@@ -687,6 +718,7 @@
           <button type="button" class="tab-btn" id="tabBody" data-part="body">身体 Body</button>
           <button type="button" class="tab-btn" id="tabHair" data-part="hair">发型 Hair</button>
           <button type="button" class="tab-btn" id="tabHead" data-part="head">头饰 Head</button>
+          <button type="button" class="tab-btn active" id="tabDonorHair" style="display:none;">来源发型</button>
         </div>
         <button type="button" class="secondary" id="closePickerBtn">✕ 关闭 (Esc)</button>
       </div>
@@ -713,7 +745,8 @@
         <div class="footer-actions">
           <div class="mini-preview-row" id="modalMiniPreview"></div>
           <button type="button" class="secondary" id="pickerDoneBtn">选好了</button>
-          <button type="button" class="primary" id="pickerPlayBtn">▶ 立即开始演出</button>
+          <button type="button" class="studio-btn" id="pickerIdleBtn">💃 待机展示</button>
+          <button type="button" class="primary" id="pickerPlayBtn">▶ 立即抽卡</button>
         </div>
       </div>
     </div>
@@ -798,6 +831,7 @@
       selected: { body: 0, hair: 0, head: 0 },
       picker: {
         open: false,
+        mode: "target", // "target" | "donor"
         part: "body",
         scope: "own", // "own" | "all"
         sort: "newest", // "newest" | "seq"
@@ -838,14 +872,16 @@
         preset: "mp4_balanced",
       },
       hairSwap: {
-        presets: [],
-        activePresetId: "",
         donorHairs: [],
+        donorHairById: new Map(),
+        donorHairGroups: [],
         donorHairId: 0,
       },
       studio: {
         active: false,
-        camera: "face_front",
+        mode: "idle", // "idle" | "gacha_loop"
+        backdrop: "costume_shop", // "costume_shop" | "dark" | "stage"
+        camera: "bust",
         paused: false,
         turntable: false,
         showEffects: false,
@@ -878,17 +914,35 @@
     function setBusyButtons(busy, playLabel = "▶ 开始抽卡演出") {
       state.submitting = busy;
       $("playBtn").disabled = busy;
+      $("idleStudioBtn").disabled = busy;
       $("studioBtn").disabled = busy;
       $("resolveOnlyBtn").disabled = busy;
+      $("pickerIdleBtn").disabled = busy;
       $("pickerPlayBtn").disabled = busy;
       $("playBtn").textContent = busy ? playLabel : "▶ 开始抽卡演出";
     }
 
+    const BACKDROP_ORDER = ["costume_shop", "dark", "stage"];
+    const BACKDROP_LABELS = {
+      costume_shop: "灰蓝",
+      dark: "暗棚",
+      stage: "星空",
+    };
+
     function updateStudioHud() {
       const show = state.phase === "studio";
       state.studio.active = show;
+      const isIdle = state.studio.mode === "idle";
       $("studioHud").classList.toggle("show", show);
       $("studioHint").classList.toggle("show", show);
+      $("studioHint").textContent = isIdle
+        ? "💃 换装间待机展示（官方睁眼登场+待机）· 左键拖拽 360° 旋转 · 右键/Shift 平移 · 滚轮缩放"
+        : "🙏 抽卡祈祷 360° 检视 · 左键拖拽旋转 · 右键/Shift 平移 · 滚轮缩放";
+      $("studioModeIdleBtn").classList.toggle("active", isIdle);
+      $("studioModeGachaBtn").classList.toggle("active", !isIdle);
+      $("studioReplayIntroBtn").style.display = isIdle ? "" : "none";
+      $("studioFxBtn").style.display = isIdle ? "none" : "";
+      $("studioBackdropBtn").textContent = `🎨 背景: ${BACKDROP_LABELS[state.studio.backdrop] || "灰蓝"}`;
       $("studioPauseBtn").classList.toggle("active", state.studio.paused);
       $("studioPauseBtn").textContent = state.studio.paused ? "▶ 继续" : "⏸ 暂停";
       $("studioTurnBtn").classList.toggle("active", state.studio.turntable);
@@ -949,10 +1003,15 @@
         $("phaseBadge").textContent = ph;
         if (ph === "ready") {
           state.playerReady = true;
-          if (!state.submitting) setActionStatus("播放器已就绪，可点「360° 动态检视」自由观察或「开始抽卡演出」。", "ok");
+          if (!state.submitting) setActionStatus("播放器已就绪，可点「换装间待机展示」「抽卡祈祷检视」或「开始抽卡演出」。", "ok");
         } else if (ph === "studio") {
           state.playerReady = true;
-          setActionStatus("已进入 360° 动态检视：左键拖拽旋转、滚轮缩放，头发保持原版 SpringBone 实时物理。", "ok");
+          setActionStatus(
+            state.studio.mode === "idle"
+              ? "已进入换装间待机展示（官方睁眼登场+循环）：可 360° 拖拽、切换背景或重播登场。"
+              : "已进入抽卡祈祷 360° 检视：左键拖拽旋转、滚轮缩放，头发保持原版 SpringBone 实时物理。",
+            "ok"
+          );
         } else if (ph === "tap") {
           setActionStatus("已进入抽卡舞台：点击右侧画面中央开始演出。", "ok");
         } else if (ph === "loading") {
@@ -985,53 +1044,57 @@
       return state.characters.find((c) => c.id === cid) || state.characters[0];
     }
 
+    function buildGroupsForList(part, list) {
+      const byId = new Map();
+      const groupMap = new Map();
+      for (const item of list || []) {
+        byId.set(item.id, item);
+        // 发型数量很少，每个发型独立成卡；身体和头饰按 groupId 折叠 1~4 个染色
+        const gkey = part === "hair" ? `hair_${item.id}` : (item.groupId > 0 ? `g_${item.groupId}` : `id_${item.id}`);
+        let grp = groupMap.get(gkey);
+        if (!grp) {
+          grp = {
+            key: gkey,
+            groupId: item.groupId || 0,
+            name: item.name,
+            variants: [],
+            isOwnCard: false,
+            isDefault: false,
+            cardPrefix: "",
+            headType: item.headType || "",
+            minSeq: item.seq,
+            maxId: item.id,
+          };
+          groupMap.set(gkey, grp);
+        }
+        grp.variants.push(item);
+        if (item.isOwnCard) grp.isOwnCard = true;
+        if (item.costume3dType === "default" || item.costume3dType === "distribution") grp.isDefault = true;
+        if (!grp.cardPrefix && item.cardPrefix) grp.cardPrefix = item.cardPrefix;
+        if (item.seq < grp.minSeq) grp.minSeq = item.seq;
+        if (item.id > grp.maxId) grp.maxId = item.id;
+      }
+      const groups = [];
+      for (const grp of groupMap.values()) {
+        grp.variants.sort((a, b) => (a.colorId - b.colorId) || (a.id - b.id));
+        grp.primary = grp.variants[0];
+        grp.searchHay = [
+          grp.name,
+          grp.cardPrefix,
+          String(grp.groupId),
+          ...grp.variants.flatMap((v) => [v.label, v.colorName, String(v.id), v.thumbnail]),
+        ].join(" ").toLowerCase();
+        groups.push(grp);
+      }
+      return { byId, groups, groupById: new Map(groups.filter((g) => g.groupId > 0).map((g) => [g.groupId, g])) };
+    }
+
     function buildPartIndexes(parts) {
       for (const part of ["body", "hair", "head"]) {
-        const list = parts[part] || [];
-        const byId = new Map();
-        const groupMap = new Map();
-        for (const item of list) {
-          byId.set(item.id, item);
-          // 发型数量很少（~10个），每个发型独立成卡；身体和头饰按 groupId 折叠 1~4 个染色
-          const gkey = part === "hair" ? `hair_${item.id}` : (item.groupId > 0 ? `g_${item.groupId}` : `id_${item.id}`);
-          let grp = groupMap.get(gkey);
-          if (!grp) {
-            grp = {
-              key: gkey,
-              groupId: item.groupId || 0,
-              name: item.name,
-              variants: [],
-              isOwnCard: false,
-              isDefault: false,
-              cardPrefix: "",
-              headType: item.headType || "",
-              minSeq: item.seq,
-              maxId: item.id,
-            };
-            groupMap.set(gkey, grp);
-          }
-          grp.variants.push(item);
-          if (item.isOwnCard) grp.isOwnCard = true;
-          if (item.costume3dType === "default" || item.costume3dType === "distribution") grp.isDefault = true;
-          if (!grp.cardPrefix && item.cardPrefix) grp.cardPrefix = item.cardPrefix;
-          if (item.seq < grp.minSeq) grp.minSeq = item.seq;
-          if (item.id > grp.maxId) grp.maxId = item.id;
-        }
-        const groups = [];
-        for (const grp of groupMap.values()) {
-          grp.variants.sort((a, b) => (a.colorId - b.colorId) || (a.id - b.id));
-          grp.primary = grp.variants[0];
-          grp.searchHay = [
-            grp.name,
-            grp.cardPrefix,
-            String(grp.groupId),
-            ...grp.variants.flatMap((v) => [v.label, v.colorName, String(v.id), v.thumbnail]),
-          ].join(" ").toLowerCase();
-          groups.push(grp);
-        }
-        state.byId[part] = byId;
-        state.groups[part] = groups;
-        state.groupById[part] = new Map(groups.filter((g) => g.groupId > 0).map((g) => [g.groupId, g]));
+        const built = buildGroupsForList(part, parts[part] || []);
+        state.byId[part] = built.byId;
+        state.groups[part] = built.groups;
+        state.groupById[part] = built.groupById;
       }
     }
 
@@ -1085,13 +1148,19 @@
       renderDyeStrip($("bodyDyeStrip"), "body", bodyItem);
 
       // Hair
+      const hsActive = $("enableHairSwap").checked;
       setSlotThumb($("slotHairThumb"), hairItem?.thumbnail || "", "发型");
       $("slotHairTitle").textContent = hairItem ? hairItem.name : "未选择";
-      $("slotHairMeta").textContent = hairItem ? `#${hairItem.id}` : "";
-      $("slotHairSub").textContent = isHeadAndHair
-        ? "当前头饰为[整头]，将自动随头饰切换"
-        : (hairItem ? `${hairItem.colorName || "默认"}${hairItem.cardPrefix ? " · " + hairItem.cardPrefix : ""}` : "点击选择发型");
-      $("slotHairBtn").classList.toggle("slot-dim", !!isHeadAndHair);
+      $("slotHairMeta").textContent = hsActive ? "已由跨角色覆盖" : (hairItem ? `#${hairItem.id}` : "");
+      $("slotHairSub").textContent = hsActive
+        ? "已启用跨角色发型移植，由下方「来源发型」覆盖"
+        : isHeadAndHair
+          ? "当前头饰为[整头]，将自动随头饰切换"
+          : (hairItem ? `${hairItem.colorName || "默认"}${hairItem.cardPrefix ? " · " + hairItem.cardPrefix : ""}` : "点击选择发型");
+      $("slotHairBtn").disabled = hsActive;
+      $("slotHairBtn").classList.toggle("slot-disabled", hsActive);
+      $("slotHairBtn").classList.toggle("slot-dim", !hsActive && !!isHeadAndHair);
+      $("slotHairAction").textContent = hsActive ? "已覆盖" : "选图 ›";
 
       // Head
       setSlotThumb($("slotHeadThumb"), headItem?.thumbnail || "", "无");
@@ -1140,49 +1209,101 @@
       }
     }
 
+    function currentDonorCharacter() {
+      const cid = Number($("donorCharSelect").value);
+      return state.characters.find((c) => c.id === cid) || null;
+    }
+
+    function currentDonorUnitLabel() {
+      const ch = currentDonorCharacter();
+      if (!ch || ch.units.length <= 1) return "";
+      const u = ch.units.find((x) => x.unit === $("donorUnitSelect").value);
+      return u ? u.label : "";
+    }
+
+    function renderDonorHairSlot() {
+      const item = state.hairSwap.donorHairById.get(state.hairSwap.donorHairId) || state.hairSwap.donorHairs[0] || null;
+      const ch = currentDonorCharacter();
+      const unitLbl = currentDonorUnitLabel();
+      setSlotThumb($("slotDonorHairThumb"), item?.thumbnail || "", "发型");
+      $("slotDonorHairTitle").textContent = item ? item.name : "未选择";
+      $("slotDonorHairMeta").textContent = item ? `#${item.id}${unitLbl ? " · " + unitLbl : ""}` : "";
+      $("slotDonorHairSub").textContent = item
+        ? `${ch ? ch.name : ""}${item.cardPrefix ? " · " + item.cardPrefix : (item.colorName ? " · " + item.colorName : "")}`
+        : "点击选择来源发型";
+    }
+
+    function selectDonorHair(id) {
+      const item = state.hairSwap.donorHairById.get(id);
+      if (!item) return;
+      state.hairSwap.donorHairId = item.id;
+      renderDonorHairSlot();
+      if (state.picker.open && state.picker.mode === "donor") {
+        updateSelectedCardHighlight();
+        renderModalFooter();
+      }
+    }
+
     function renderModalFooter() {
+      const isDonor = state.picker.mode === "donor";
       const part = state.picker.part;
       const dyeBar = $("modalDyeBar");
       dyeBar.innerHTML = "";
-      const selItem = state.selected[part] > 0 ? state.byId[part].get(state.selected[part]) : null;
-      const grp = getGroupForItem(part, selItem);
-      if (grp && grp.variants.length > 1) {
-        const lbl = document.createElement("span");
-        lbl.className = "footer-label";
-        lbl.textContent = "染色切换：";
-        dyeBar.appendChild(lbl);
-        for (const v of grp.variants) {
-          const btn = document.createElement("button");
-          btn.type = "button";
-          btn.className = "dye-chip" + (v.id === selItem.id ? " active" : "");
-          if (v.thumbnail) btn.appendChild(createThumbImg(v.thumbnail, v.colorName));
-          const sp = document.createElement("span");
-          sp.textContent = v.colorName || `色${v.colorId}`;
-          btn.appendChild(sp);
-          btn.addEventListener("click", () => selectItem(part, v.id, { fromDye: true }));
-          dyeBar.appendChild(btn);
-        }
-      } else {
+
+      if (isDonor) {
+        const selItem = state.hairSwap.donorHairById.get(state.hairSwap.donorHairId) || null;
+        const ch = currentDonorCharacter();
+        const unitLbl = currentDonorUnitLabel();
         const lbl = document.createElement("span");
         lbl.className = "footer-label";
         lbl.textContent = selItem
-          ? `当前已选：${selItem.name}${selItem.colorName ? " / " + selItem.colorName : ""} (#${selItem.id})`
-          : "当前已选：无头饰（默认）";
+          ? `来源发型：${ch ? ch.name : ""}${unitLbl ? ` (${unitLbl})` : ""} · ${selItem.name} (#${selItem.id})`
+          : "请选择来源发型";
         dyeBar.appendChild(lbl);
+      } else {
+        const selItem = state.selected[part] > 0 ? state.byId[part].get(state.selected[part]) : null;
+        const grp = getGroupForItem(part, selItem);
+        if (grp && grp.variants.length > 1) {
+          const lbl = document.createElement("span");
+          lbl.className = "footer-label";
+          lbl.textContent = "染色切换：";
+          dyeBar.appendChild(lbl);
+          for (const v of grp.variants) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "dye-chip" + (v.id === selItem.id ? " active" : "");
+            if (v.thumbnail) btn.appendChild(createThumbImg(v.thumbnail, v.colorName));
+            const sp = document.createElement("span");
+            sp.textContent = v.colorName || `色${v.colorId}`;
+            btn.appendChild(sp);
+            btn.addEventListener("click", () => selectItem(part, v.id, { fromDye: true }));
+            dyeBar.appendChild(btn);
+          }
+        } else {
+          const lbl = document.createElement("span");
+          lbl.className = "footer-label";
+          lbl.textContent = selItem
+            ? `当前已选：${selItem.name}${selItem.colorName ? " / " + selItem.colorName : ""} (#${selItem.id})`
+            : "当前已选：无头饰（默认）";
+          dyeBar.appendChild(lbl);
+        }
       }
 
-      // 右侧三件套迷你预览
+      // 右侧三件套迷你预览（跨角色发型移植时中间显示来源发型缩略图）
       const mini = $("modalMiniPreview");
       mini.innerHTML = "";
+      const effectiveHair = (isDonor || $("enableHairSwap").checked)
+        ? state.hairSwap.donorHairById.get(state.hairSwap.donorHairId)
+        : state.byId.hair.get(state.selected.hair);
       const entries = [
         ["身", state.byId.body.get(state.selected.body)],
-        ["发", state.byId.hair.get(state.selected.hair)],
+        [(isDonor || $("enableHairSwap").checked) ? "源发" : "发", effectiveHair],
         ["头", state.selected.head > 0 ? state.byId.head.get(state.selected.head) : null],
       ];
       for (const [tag, item] of entries) {
         const box = document.createElement("div");
         box.className = "mini-preview";
-        box.title = item ? `${tag}: ${item.label}` : `${tag}: 默认/无`;
+        box.title = item ? `${tag}: ${item.label || item.name}` : `${tag}: 默认/无`;
         if (item && item.thumbnail) {
           box.appendChild(createThumbImg(item.thumbnail, item.name));
         } else {
@@ -1193,24 +1314,32 @@
     }
 
     function computeFilteredPickerEntries() {
-      const part = state.picker.part;
+      const isDonor = state.picker.mode === "donor";
+      const part = isDonor ? "hair" : state.picker.part;
       const q = state.picker.query.trim().toLowerCase();
-      let list = state.groups[part] || [];
+      let list = isDonor ? (state.hairSwap.donorHairGroups || []) : (state.groups[part] || []);
 
-      // 更新 Tab 和筛选计数
-      $("tabBody").textContent = `身体 Body (${state.groups.body.length})`;
-      $("tabHair").textContent = `发型 Hair (${state.groups.hair.length})`;
-      $("tabHead").textContent = `头饰 Head (${state.groups.head.length})`;
+      if (isDonor) {
+        const ch = currentDonorCharacter();
+        const unitLbl = currentDonorUnitLabel();
+        $("tabDonorHair").textContent = `来源发型 · ${ch ? ch.name : ""}${unitLbl ? ` (${unitLbl})` : ""} (${list.length})`;
+        $("scopeGroup").style.display = "none";
+      } else {
+        // 更新 Tab 和筛选计数
+        $("tabBody").textContent = `身体 Body (${state.groups.body.length})`;
+        $("tabHair").textContent = `发型 Hair (${state.groups.hair.length})`;
+        $("tabHead").textContent = `头饰 Head (${state.groups.head.length})`;
 
-      const ownCount = list.filter((g) => g.isOwnCard).length;
-      $("scopeOwnBtn").textContent = `⭐ 本角色专属/卡牌服 (${ownCount})`;
-      $("scopeAllBtn").textContent = `全部套装 (${list.length})`;
-      $("scopeGroup").style.display = part === "hair" ? "none" : "flex";
+        const ownCount = list.filter((g) => g.isOwnCard).length;
+        $("scopeOwnBtn").textContent = `⭐ 本角色专属/卡牌服 (${ownCount})`;
+        $("scopeAllBtn").textContent = `全部套装 (${list.length})`;
+        $("scopeGroup").style.display = part === "hair" ? "none" : "flex";
+      }
 
       // 若输入了搜索关键词，自动在全部分类内搜索以免漏结果
       if (q) {
         list = list.filter((g) => g.searchHay.includes(q));
-      } else if (part !== "hair" && state.picker.scope === "own") {
+      } else if (!isDonor && part !== "hair" && state.picker.scope === "own") {
         list = list.filter((g) => g.isOwnCard);
       }
 
@@ -1222,7 +1351,7 @@
       });
 
       const entries = [];
-      if (part === "head" && !q) {
+      if (!isDonor && part === "head" && !q) {
         entries.push({ isNoneHead: true });
       }
       for (const g of sorted) entries.push({ group: g });
@@ -1230,12 +1359,15 @@
       state.picker.renderedCount = 0;
 
       const countText = q
-        ? `搜索命中 ${sorted.length} 套`
+        ? `搜索命中 ${sorted.length} ${part === "hair" ? "个发型" : "套"}`
         : `显示 ${sorted.length} ${part === "hair" ? "个发型" : "套"}`;
       $("pickerCount").textContent = countText;
     }
 
     function isEntrySelected(entry) {
+      if (state.picker.mode === "donor") {
+        return entry.group.variants.some((v) => v.id === state.hairSwap.donorHairId);
+      }
       const part = state.picker.part;
       if (entry.isNoneHead) return part === "head" && state.selected.head === 0;
       const curId = state.selected[part];
@@ -1257,7 +1389,9 @@
       const entries = state.picker.filteredEntries;
       const start = state.picker.renderedCount;
       const end = Math.min(entries.length, start + BATCH_SIZE);
-      const part = state.picker.part;
+      const isDonor = state.picker.mode === "donor";
+      const part = isDonor ? "hair" : state.picker.part;
+      const curSelectedId = isDonor ? state.hairSwap.donorHairId : state.selected[part];
       const frag = document.createDocumentFragment();
 
       for (let i = start; i < end; i++) {
@@ -1280,7 +1414,7 @@
           const thumbWrap = document.createElement("div");
           thumbWrap.className = "outfit-thumb-wrap";
           // 若当前已选该套装的某个染色，预览直接显示已选染色图
-          const activeVar = g.variants.find((v) => v.id === state.selected[part]) || primary;
+          const activeVar = g.variants.find((v) => v.id === curSelectedId) || primary;
           if (activeVar.thumbnail) {
             thumbWrap.appendChild(createThumbImg(activeVar.thumbnail, g.name));
           }
@@ -1313,6 +1447,10 @@
           card.appendChild(subEl);
 
           card.addEventListener("click", () => {
+            if (isDonor) {
+              selectDonorHair(primary.id);
+              return;
+            }
             const cur = state.byId[part].get(state.selected[part]);
             const keepColor = cur ? g.variants.find((v) => v.colorId === cur.colorId) : null;
             selectItem(part, (keepColor || primary).id);
@@ -1325,7 +1463,7 @@
       state.picker.renderedCount = end;
       $("loadMoreWrap").style.display = end < entries.length ? "flex" : "none";
       if (end < entries.length) {
-        $("loadMoreBtn").textContent = `加载更多（剩余 ${entries.length - end} 套）`;
+        $("loadMoreBtn").textContent = `加载更多（剩余 ${entries.length - end} 项）`;
       }
     }
 
@@ -1339,10 +1477,26 @@
 
     function openPicker(part) {
       if (!state.costumes) return;
+      if (part === "hair" && $("enableHairSwap").checked) return;
       state.picker.open = true;
+      state.picker.mode = "target";
       state.picker.part = part;
       state.picker.query = "";
       $("pickerSearch").value = "";
+      $("pickerSearch").placeholder = "搜索服装名 / 卡牌名 / 染色 / ID（跨全部分类即时搜索）…";
+      updatePickerTabStyles();
+      refreshPickerGrid();
+      $("pickerModal").classList.add("open");
+    }
+
+    function openDonorHairPicker() {
+      if (!state.hairSwap.donorHairGroups.length) return;
+      state.picker.open = true;
+      state.picker.mode = "donor";
+      state.picker.part = "hair";
+      state.picker.query = "";
+      $("pickerSearch").value = "";
+      $("pickerSearch").placeholder = "搜索来源发型名 / 卡牌名 / ID…";
       updatePickerTabStyles();
       refreshPickerGrid();
       $("pickerModal").classList.add("open");
@@ -1354,9 +1508,17 @@
     }
 
     function updatePickerTabStyles() {
+      const isDonor = state.picker.mode === "donor";
+      const hsActive = $("enableHairSwap").checked;
+      $("tabBody").style.display = isDonor ? "none" : "";
+      $("tabHair").style.display = isDonor ? "none" : "";
+      $("tabHead").style.display = isDonor ? "none" : "";
+      $("tabDonorHair").style.display = isDonor ? "" : "none";
+      $("tabHair").disabled = !isDonor && hsActive;
+      $("tabHair").title = hsActive ? "已启用跨角色发型移植，请在侧栏选择来源发型" : "";
       for (const p of ["body", "hair", "head"]) {
         const id = p === "body" ? "tabBody" : p === "hair" ? "tabHair" : "tabHead";
-        $(id).classList.toggle("active", state.picker.part === p);
+        $(id).classList.toggle("active", !isDonor && state.picker.part === p);
       }
       $("scopeOwnBtn").classList.toggle("active", state.picker.scope === "own");
       $("scopeAllBtn").classList.toggle("active", state.picker.scope === "all");
@@ -1424,7 +1586,7 @@
         dp.className = "pill ok";
         const st = (resolved.prepareStats || {}).donorHair;
         const kb = st && st.outputBytes ? ` ${(st.outputBytes / 1024).toFixed(0)}KB` : "";
-        dp.textContent = `donorHair: ${hs.donor?.characterName || "A"}${kb}`;
+        dp.textContent = `sourceHair: ${hs.donor?.characterName || "来源"}${kb}`;
         dp.title = hs.donor?.faceBundle || "";
         row.appendChild(dp);
       }
@@ -1465,16 +1627,18 @@
       }
       const m = hs.metrics || {};
       const sw = hs.swatches || {};
-      const donorName = hs.donor?.characterName || "供体";
+      const sourceName = hs.donor?.characterName || "来源";
+      const sourceUnitLbl = currentDonorUnitLabel();
+      const sourceDisplay = sourceUnitLbl ? `${sourceName} (${sourceUnitLbl})` : sourceName;
       box.innerHTML = `
         <div class="swatch-row">
-          <span><strong>供体：</strong>${donorName}</span>
+          <span><strong>来源：</strong>${sourceDisplay}</span>
           <span class="pill ok">${sw.modeLabel || "OKLab"}</span>
           <span class="pill">${hs.cached ? "缓存命中" : `${hs.elapsedMs || 0}ms`}</span>
         </div>
         <div class="swatch-row">
           <span>色板：</span>
-          <span class="swatch-dot" style="background:${sw.sourceHex || "#888"}" title="供体原色 ${sw.sourceHex}"></span>
+          <span class="swatch-dot" style="background:${sw.sourceHex || "#888"}" title="来源原色 ${sw.sourceHex}"></span>
           <span>→</span>
           <span class="swatch-dot" style="background:${sw.targetHex || "#888"}" title="目标发色 ${sw.targetHex}"></span>
           <span>=</span>
@@ -1486,69 +1650,85 @@
       box.classList.add("show");
     }
 
+    function updateDonorUnitSelect(preferredUnit = "") {
+      const ch = currentDonorCharacter();
+      const sel = $("donorUnitSelect");
+      const prev = preferredUnit || sel.value;
+      sel.innerHTML = "";
+      if (!ch) return;
+      for (const u of ch.units) {
+        const opt = document.createElement("option");
+        opt.value = u.unit;
+        opt.textContent = u.label;
+        sel.appendChild(opt);
+      }
+      if (prev && ch.units.some((u) => u.unit === prev)) {
+        sel.value = prev;
+      }
+    }
+
+    function updateDonorCharSelect(preferredCid = 0) {
+      const target = currentCharacter();
+      const targetGroup = target?.bodyGroup || "female";
+      const eligible = state.characters.filter((c) => (c.bodyGroup || "female") === targetGroup);
+      const sel = $("donorCharSelect");
+      const prevCid = preferredCid || Number(sel.value) || 0;
+      const prevUnit = $("donorUnitSelect").value || "";
+
+      $("donorGenderBadge").textContent = targetGroup === "male"
+        ? `仅同形体：男性 (${eligible.length})`
+        : `仅同形体：女性 (${eligible.length})`;
+
+      sel.innerHTML = "";
+      for (const ch of eligible) {
+        const opt = document.createElement("option");
+        opt.value = String(ch.id);
+        opt.textContent = `${ch.id}. ${ch.name}`;
+        sel.appendChild(opt);
+      }
+
+      let chosen = 0;
+      if (prevCid && eligible.some((c) => c.id === prevCid)) {
+        chosen = prevCid;
+      } else {
+        const defaultPref = targetGroup === "male"
+          ? (target?.id === 23 ? 26 : 23)
+          : (target?.id === 21 ? 22 : 21);
+        const fallback = eligible.find((c) => c.id === defaultPref) || eligible.find((c) => c.id !== target?.id) || eligible[0];
+        chosen = fallback ? fallback.id : 0;
+      }
+      if (chosen) sel.value = String(chosen);
+      const changedChar = chosen !== prevCid;
+      updateDonorUnitSelect(changedChar ? "" : prevUnit);
+      return changedChar;
+    }
+
     async function loadDonorHairs(preferredHairId = 0) {
-      const donorCid = Number($("donorCharSelect").value) || 21;
+      const donorCid = Number($("donorCharSelect").value) || 0;
       const ch = state.characters.find((c) => c.id === donorCid) || state.characters[0];
-      const unit = ch?.units?.[0]?.unit || "piapro";
+      const unit = $("donorUnitSelect").value || ch?.units?.[0]?.unit || "piapro";
       const res = await fetch(`/api/costumes?characterId=${donorCid}&unit=${encodeURIComponent(unit)}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       const hairs = data.parts?.hair || [];
+      const built = buildGroupsForList("hair", hairs);
       const defHair = data.defaultOutfit?.hairCostume3dId || (hairs[0]?.id || 0);
       state.hairSwap.donorHairs = hairs;
-      const sel = $("donorHairSelect");
-      sel.innerHTML = "";
-      for (const h of hairs) {
-        const opt = document.createElement("option");
-        opt.value = String(h.id);
-        opt.textContent = `${h.name}${h.cardPrefix ? " · " + h.cardPrefix : ""} (#${h.id})`;
-        sel.appendChild(opt);
+      state.hairSwap.donorHairById = built.byId;
+      state.hairSwap.donorHairGroups = built.groups;
+      const chosen = (preferredHairId > 0 && built.byId.has(preferredHairId)) ? preferredHairId : defHair;
+      state.hairSwap.donorHairId = chosen;
+      renderDonorHairSlot();
+      if (state.picker.open && state.picker.mode === "donor") {
+        refreshPickerGrid();
       }
-      const chosen = (preferredHairId > 0 && hairs.some((h) => h.id === preferredHairId)) ? preferredHairId : defHair;
-      sel.value = String(chosen);
-      state.hairSwap.donorHairId = Number(sel.value) || 0;
-    }
-
-    function renderHairSwapPresets() {
-      const row = $("hairSwapPresets");
-      row.innerHTML = "";
-      for (const p of state.hairSwap.presets) {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "hs-preset-chip" + (state.hairSwap.activePresetId === p.id ? " active" : "");
-        btn.textContent = p.label;
-        btn.title = p.desc || p.label;
-        btn.addEventListener("click", () => applyHairSwapPreset(p));
-        row.appendChild(btn);
-      }
-    }
-
-    async function applyHairSwapPreset(preset) {
-      if (state.submitting) return;
-      state.hairSwap.activePresetId = preset.id;
-      renderHairSwapPresets();
-      $("enableCostume").checked = true;
-      $("enableHairSwap").checked = true;
-      $("hairSwapBody").classList.add("open");
-      $("hsDyeEnabled").checked = preset.dyeEnabled !== false;
-      $("hsStripAcc").checked = preset.stripDonorAcc !== false;
-      $("hsForeheadMode").value = preset.foreheadMode || "rebake";
-
-      $("characterSelect").value = String(preset.targetCharacterId);
-      updateUnitSelect();
-      await loadCostumes(true);
-
-      $("donorCharSelect").value = String(preset.donorCharacterId);
-      await loadDonorHairs(preset.donorHairCostume3dId || 0);
-
-      // 预设直接进入或刷新 360° 动态检视，所见即所得
-      await triggerStudioPreview({ camera: state.studio.active ? undefined : "face_front" });
     }
 
     async function resolveCurrentOutfit(prepare = true) {
       const hsEnabled = $("enableHairSwap").checked;
       const donorCid = Number($("donorCharSelect").value) || 21;
       const donorCh = state.characters.find((c) => c.id === donorCid);
+      const donorUnit = $("donorUnitSelect").value || donorCh?.units?.[0]?.unit || "";
       const payload = {
         characterId: Number($("characterSelect").value),
         unit: $("unitSelect").value,
@@ -1561,15 +1741,15 @@
         payload.hairSwap = {
           enabled: true,
           donorCharacterId: donorCid,
-          donorUnit: donorCh?.units?.[0]?.unit || "",
-          donorHairCostume3dId: Number($("donorHairSelect").value) || 0,
+          donorUnit,
+          donorHairCostume3dId: state.hairSwap.donorHairId || 0,
           dyeEnabled: $("hsDyeEnabled").checked,
           stripDonorAcc: $("hsStripAcc").checked,
           foreheadMode: $("hsForeheadMode").value || "rebake",
         };
       }
       log(`解析并按需转包: char=${payload.characterId}/${payload.unit} body=${payload.bodyCostume3dId} hair=${payload.hairCostume3dId}` +
-        (hsEnabled ? ` [HairSwap donor=${donorCid}/${payload.hairSwap.donorHairCostume3dId}]` : ""));
+        (hsEnabled ? ` [HairSwap source=${donorCid}/${donorUnit}/${payload.hairSwap.donorHairCostume3dId}]` : ""));
       const res = await fetch("/api/resolve", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1607,6 +1787,20 @@
 
     async function triggerStudioPreview(opts = {}) {
       if (state.submitting) return;
+      const nextMode = opts.mode || state.studio.mode || "idle";
+      const modeChanged = !state.studio.active || nextMode !== state.studio.mode;
+      state.studio.mode = nextMode;
+      if (opts.backdrop) {
+        state.studio.backdrop = opts.backdrop;
+      } else if (modeChanged) {
+        state.studio.backdrop = nextMode === "idle" ? "costume_shop" : "stage";
+      }
+      if (opts.camera) {
+        state.studio.camera = opts.camera;
+      } else if (modeChanged) {
+        state.studio.camera = nextMode === "idle" ? "bust" : "face_front";
+      }
+
       setBusyButtons(true, "⏳ 准备 3D 模型…");
       try {
         let costumePayload = { type: "sekai-gacha:costume", enabled: false };
@@ -1614,7 +1808,7 @@
           setActionStatus(
             $("enableHairSwap").checked
               ? "正在计算 3D 颅骨贴合、OKLab 染发与额头投影重烘焙…"
-              : "正在按需下载并转换 WebGL 服装包…",
+              : "正在按需下载并转换 WebGL 服装与待机动作包…",
             "busy"
           );
           const resolved = await resolveCurrentOutfit(true);
@@ -1628,21 +1822,29 @@
           await waitForIdlePhase(2500);
         }
 
-        if (opts.camera) state.studio.camera = opts.camera;
         postToPlayer(costumePayload);
         postToPlayer({
           type: "sekai-gacha:studio",
           active: true,
-          camera: opts.camera || (state.studio.active ? null : state.studio.camera),
+          mode: state.studio.mode,
+          backdrop: state.studio.backdrop,
+          camera: opts.camera || (modeChanged ? state.studio.camera : null),
           paused: state.studio.paused,
           turntable: state.studio.turntable,
           showEffects: state.studio.showEffects,
+          playIntro: opts.playIntro !== undefined ? opts.playIntro : true,
         });
-        log("已进入/刷新 360° 动态检视模式");
-        setActionStatus("已发送 360° 动态检视指令，右侧正在装配角色…", "busy");
+        updateStudioHud();
+        log(`已进入/刷新 3D 展示模式: mode=${state.studio.mode}, backdrop=${state.studio.backdrop}`);
+        setActionStatus(
+          state.studio.mode === "idle"
+            ? "已发送换装间待机展示指令，右侧正在装配角色与待机动作…"
+            : "已发送抽卡祈祷检视指令，右侧正在装配角色…",
+          "busy"
+        );
       } catch (e) {
-        setActionStatus("进入动态检视失败：" + e.message, "err");
-        log("动态检视失败: " + e.message);
+        setActionStatus("进入 3D 展示失败：" + e.message, "err");
+        log("3D 展示失败: " + e.message);
       } finally {
         setBusyButtons(false);
       }
@@ -2296,19 +2498,16 @@
         $("phaseBadge").textContent = "等待 WebGL";
       }
 
-      const [charsRes, cardsRes, hsPresetsRes] = await Promise.all([
+      const [charsRes, cardsRes] = await Promise.all([
         fetch("/api/characters").then((r) => r.json()),
         fetch("/api/cards?limit=2000").then((r) => r.json()),
-        fetch("/api/hair-swap/presets").then((r) => r.json()).catch(() => ({ presets: [] })),
       ]);
       state.characters = charsRes.characters || [];
       state.cards = cardsRes.cards || [];
       state.cardsById = new Map(state.cards.map((c) => [c.id, c]));
-      state.hairSwap.presets = hsPresetsRes.presets || [];
       loadCustomGachaState();
 
       const charSel = $("characterSelect");
-      const donorSel = $("donorCharSelect");
       const cardCharSel = $("cardCharFilter");
       for (const ch of state.characters) {
         const opt = document.createElement("option");
@@ -2317,29 +2516,26 @@
         if (ch.id === 1) opt.selected = true;
         charSel.appendChild(opt);
 
-        const dopt = document.createElement("option");
-        dopt.value = String(ch.id);
-        dopt.textContent = `${ch.id}. ${ch.name}`;
-        if (ch.id === 21) dopt.selected = true;
-        donorSel.appendChild(dopt);
-
         const copt = document.createElement("option");
         copt.value = String(ch.id);
         copt.textContent = `${ch.id}. ${ch.name}`;
         cardCharSel.appendChild(copt);
       }
       updateUnitSelect();
+      updateDonorCharSelect(21);
       await Promise.all([loadCostumes(true), loadDonorHairs(0)]);
-      renderHairSwapPresets();
       syncHairTweakLabels();
       renderCustomGachaSidebar();
-      log(`角色、服装、跨角色预设与 ${state.cards.length} 张卡牌目录加载完成。`);
+      log(`角色、服装与 ${state.cards.length} 张卡牌目录加载完成。`);
     }
 
     // 侧栏交互
     $("characterSelect").addEventListener("change", async () => {
       updateUnitSelect();
-      await loadCostumes(true);
+      const donorChanged = updateDonorCharSelect();
+      const tasks = [loadCostumes(true)];
+      if (donorChanged) tasks.push(loadDonorHairs(0));
+      await Promise.all(tasks);
     });
     $("unitSelect").addEventListener("change", async () => {
       await loadCostumes(true);
@@ -2495,24 +2691,24 @@
     });
 
     $("playBtn").addEventListener("click", triggerPlay);
-    $("studioBtn").addEventListener("click", () => triggerStudioPreview({ camera: state.studio.active ? undefined : "face_front" }));
+    $("idleStudioBtn").addEventListener("click", () => triggerStudioPreview({ mode: "idle", playIntro: true }));
+    $("studioBtn").addEventListener("click", () => triggerStudioPreview({ mode: "gacha_loop" }));
     $("enableHairSwap").addEventListener("change", () => {
       const on = $("enableHairSwap").checked;
       $("hairSwapBody").classList.toggle("open", on);
       if (!on) {
-        state.hairSwap.activePresetId = "";
-        renderHairSwapPresets();
         renderHairSwapMetrics(null);
       }
+      renderSidebarSlots();
     });
     $("donorCharSelect").addEventListener("change", async () => {
-      state.hairSwap.activePresetId = "";
-      renderHairSwapPresets();
+      updateDonorUnitSelect("");
       await loadDonorHairs(0);
     });
-    $("donorHairSelect").addEventListener("change", () => {
-      state.hairSwap.donorHairId = Number($("donorHairSelect").value) || 0;
+    $("donorUnitSelect").addEventListener("change", async () => {
+      await loadDonorHairs(0);
     });
+    $("slotDonorHairBtn").addEventListener("click", openDonorHairPicker);
     for (const id of ["twFitBlend", "twScaleX", "twScaleY", "twScaleZ", "twOffsetY", "twOffsetZ"]) {
       $(id).addEventListener("input", pushLiveHairTweaks);
     }
@@ -2534,6 +2730,49 @@
         postToPlayer({ type: "sekai-gacha:studio", camera: cam, turntable: false });
       });
     }
+    $("studioModeIdleBtn").addEventListener("click", () => {
+      if (state.studio.mode === "idle") return;
+      state.studio.mode = "idle";
+      state.studio.backdrop = "costume_shop";
+      state.studio.camera = "bust";
+      state.studio.paused = false;
+      updateStudioHud();
+      postToPlayer({
+        type: "sekai-gacha:studio",
+        mode: "idle",
+        backdrop: "costume_shop",
+        camera: "bust",
+        paused: false,
+        playIntro: true,
+      });
+    });
+    $("studioModeGachaBtn").addEventListener("click", () => {
+      if (state.studio.mode === "gacha_loop") return;
+      state.studio.mode = "gacha_loop";
+      state.studio.backdrop = "stage";
+      state.studio.camera = "face_front";
+      state.studio.paused = false;
+      updateStudioHud();
+      postToPlayer({
+        type: "sekai-gacha:studio",
+        mode: "gacha_loop",
+        backdrop: "stage",
+        camera: "face_front",
+        paused: false,
+      });
+    });
+    $("studioReplayIntroBtn").addEventListener("click", () => {
+      state.studio.paused = false;
+      updateStudioHud();
+      postToPlayer({ type: "sekai-gacha:studio", replayIntro: true });
+    });
+    $("studioBackdropBtn").addEventListener("click", () => {
+      const idx = BACKDROP_ORDER.indexOf(state.studio.backdrop);
+      const next = BACKDROP_ORDER[(idx + 1) % BACKDROP_ORDER.length];
+      state.studio.backdrop = next;
+      updateStudioHud();
+      postToPlayer({ type: "sekai-gacha:studio", backdrop: next });
+    });
     $("studioPauseBtn").addEventListener("click", () => {
       state.studio.paused = !state.studio.paused;
       updateStudioHud();
@@ -2576,6 +2815,7 @@
     // 选择器模态框交互
     for (const id of ["tabBody", "tabHair", "tabHead"]) {
       $(id).addEventListener("click", () => {
+        if ($(id).disabled || state.picker.mode !== "target") return;
         state.picker.part = $(id).dataset.part;
         updatePickerTabStyles();
         refreshPickerGrid();
@@ -2622,6 +2862,10 @@
     });
     $("closePickerBtn").addEventListener("click", closePicker);
     $("pickerDoneBtn").addEventListener("click", closePicker);
+    $("pickerIdleBtn").addEventListener("click", () => {
+      closePicker();
+      triggerStudioPreview({ mode: "idle", playIntro: true });
+    });
     $("pickerPlayBtn").addEventListener("click", () => {
       closePicker();
       triggerPlay();

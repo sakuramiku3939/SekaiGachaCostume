@@ -32,74 +32,11 @@ except ImportError:  # pragma: no cover
     from UnityPy.export.MeshExporter import MeshHandler
 
 from bundle_converter import CONVERTER_VERSION, OfficialAssetManager
-from costume_catalog import CostumeCatalog
+from costume_catalog import CostumeCatalog, body_group_for_figure
 
 PROCESSOR_VERSION = f"hairswap-v2-{CONVERTER_VERSION}"
 SHFD_MAGIC = 0x44464853  # ASCII "SHFD" little-endian
 SKULL_CENTER = np.array([0.0, 0.084, 0.002], dtype=np.float64)
-
-HAIR_SWAP_PRESETS: list[dict[str, Any]] = [
-    {
-        "id": "ichika_miku",
-        "label": "一歌 ← 初音双马尾",
-        "desc": "经典长双马尾物理摆动 + 蓝黑单色染发 + 额头阴影重烘焙",
-        "targetCharacterId": 1,
-        "donorCharacterId": 21,
-        "stripDonorAcc": True,
-        "dyeEnabled": True,
-        "foreheadMode": "rebake",
-    },
-    {
-        "id": "kanade_miku",
-        "label": "奏 ← 初音双马尾",
-        "desc": "高额头/高眼位联动抬升刘海 + 银紫渐变染发",
-        "targetCharacterId": 17,
-        "donorCharacterId": 21,
-        "stripDonorAcc": True,
-        "dyeEnabled": True,
-        "foreheadMode": "rebake",
-    },
-    {
-        "id": "tsukasa_miku",
-        "label": "司 ← 初音双马尾",
-        "desc": "跨性别头型宽额适配 + 金→橘发尾 5 段渐变 + 动态披肩物理",
-        "targetCharacterId": 13,
-        "donorCharacterId": 21,
-        "stripDonorAcc": True,
-        "dyeEnabled": True,
-        "foreheadMode": "rebake",
-    },
-    {
-        "id": "miku_kaito",
-        "label": "初音 ← KAITO 短发",
-        "desc": "清爽男款短发移植女角 + 葱绿发色迁移",
-        "targetCharacterId": 21,
-        "donorCharacterId": 26,
-        "stripDonorAcc": True,
-        "dyeEnabled": True,
-        "foreheadMode": "rebake",
-    },
-    {
-        "id": "ena_miku",
-        "label": "绘名 ← 初音双马尾",
-        "desc": "暖棕发色移植长双马尾 + 柔和新刘海投影",
-        "targetCharacterId": 19,
-        "donorCharacterId": 21,
-        "stripDonorAcc": True,
-        "dyeEnabled": True,
-        "foreheadMode": "rebake",
-    },
-    {
-        "id": "an_miku",
-        "label": "杏 ← 初音双马尾",
-        "desc": "深蓝→青绿渐变长双马尾 + 去除发饰压痕",
-        "targetCharacterId": 10,
-        "donorCharacterId": 21,
-        "stripDonorAcc": True,
-        "dyeEnabled": True,
-        "foreheadMode": "rebake",
-    },
-]
 
 
 @dataclass
@@ -1245,17 +1182,22 @@ class HairSwapProcessor:
     ) -> dict[str, Any]:
         ch = self.catalog.characters.get(int(donor_cid))
         if ch is None:
-            raise ValueError(f"未知供体角色 ID: {donor_cid}")
+            raise ValueError(f"未知来源角色 ID: {donor_cid}")
         unit = donor_unit or str(ch.get("unit") or "")
         listed = self.catalog.list_costumes(int(donor_cid), unit)
-        defaults = listed["defaultOutfit"]
-        body_id = int(defaults["bodyCostume3dId"])
-        hair_id = int(donor_hair_id) if int(donor_hair_id or 0) > 0 else int(defaults["hairCostume3dId"])
+        defaults = listed.get("defaultOutfit") or {}
+        body_parts = listed.get("parts", {}).get("body") or []
+        hair_parts = listed.get("parts", {}).get("hair") or []
+        body_id = int(defaults.get("bodyCostume3dId") or (body_parts[0]["id"] if body_parts else 0))
+        hair_id = int(donor_hair_id) if int(donor_hair_id or 0) > 0 else int(
+            defaults.get("hairCostume3dId") or (hair_parts[0]["id"] if hair_parts else 0)
+        )
         resolved = self.catalog.resolve_outfit(int(donor_cid), unit, body_id, hair_id, 0)
         return {
             "characterId": int(donor_cid),
             "characterName": resolved["characterName"],
             "unit": resolved["unit"],
+            "bodyGroup": resolved["bodyGroup"],
             "hairCostume3dId": hair_id,
             "faceBundle": resolved["bundles"]["face"],
             "faceId": resolved["faceId"],
@@ -1280,11 +1222,21 @@ class HairSwapProcessor:
         stamp_unity_version: bool = False,
     ) -> dict[str, Any]:
         t0 = time.time()
+        target_cid = int(target_resolved.get("characterId") or 0)
+        target_ch = self.catalog.characters.get(target_cid) or {}
+        donor_ch = self.catalog.characters.get(int(donor_cid))
+        if donor_ch is None:
+            raise ValueError(f"未知来源角色 ID: {donor_cid}")
+        target_group = str(target_resolved.get("bodyGroup") or body_group_for_figure(str(target_ch.get("figure") or "ladies")))
+        donor_group = body_group_for_figure(str(donor_ch.get("figure") or "ladies"))
+        if target_group != donor_group:
+            raise ValueError("跨角色发型移植仅支持同性形体角色（女→女 / 男→男）")
+
         donor_info = self.resolve_donor_face_bundle(donor_cid, donor_unit, donor_hair_id)
         face_b_bundle = str(target_resolved["bundles"]["face"] or "")
         face_a_bundle = str(donor_info["faceBundle"] or "")
         if not face_b_bundle or not face_a_bundle:
-            raise ValueError("缺少目标或供体 face bundle 路径")
+            raise ValueError("缺少目标或来源 face bundle 路径")
 
         forehead_mode_clean = forehead_mode if forehead_mode in ("rebake", "clean", "raw") else "rebake"
         skin_colors = target_resolved.get("skinColors") or ["#FEF6EC", "#E4C5CC", "#CC98A3"]
@@ -1365,7 +1317,7 @@ class HairSwapProcessor:
                 "sourceHex": "#888888",
                 "targetHex": "#888888",
                 "resultHex": "#888888",
-                "modeLabel": "保持供体原发色",
+                "modeLabel": "保持来源原发色",
                 "targetSplitLR": False,
                 "targetGradientY": False,
                 "accContactVerts": 0,

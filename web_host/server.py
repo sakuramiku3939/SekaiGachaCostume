@@ -26,7 +26,7 @@ if str(HERE) not in sys.path:
 
 from bundle_converter import CONVERTER_VERSION, OfficialAssetManager, load_asset_source  # noqa: E402
 from costume_catalog import CostumeCatalog  # noqa: E402
-from hair_swap_processor import HAIR_SWAP_PRESETS, HairSwapProcessor  # noqa: E402
+from hair_swap_processor import HairSwapProcessor  # noqa: E402
 
 mimetypes.add_type("application/wasm", ".wasm")
 mimetypes.add_type("application/javascript", ".js")
@@ -261,10 +261,6 @@ class GachaCostumeHandler(BaseHTTPRequestHandler):
                     content_type=ctype,
                     cache_control="public, max-age=31536000, immutable",
                 )
-                return
-
-            if path == "/api/hair-swap/presets":
-                self._send_json(HTTPStatus.OK, {"presets": HAIR_SWAP_PRESETS})
                 return
 
             if path.startswith("/api/hair-swap/bundle/") and path.endswith(".bundle"):
