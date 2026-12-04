@@ -2,6 +2,7 @@
 """将本地 3D 服装 AssetBundle（UnityFS）实时转换为 Unity WebGL 可读格式，并支持官方缩略图包按需解图。"""
 from __future__ import annotations
 
+import gc
 import hashlib
 import importlib.util
 import os
@@ -155,6 +156,9 @@ class OfficialAssetManager:
         self._thumb_load_lock = threading.Lock()
         self._thumb_decode_locks: dict[str, threading.Lock] = {}
         self._thumb_caches: dict[str, tuple[tuple[str, str], object, dict[str, object]]] = {}
+        self._thumb_last_used: dict[str, float] = {}
+        self._thumb_idle_ttl = max(10.0, float(os.environ.get("SEKAI_THUMB_IDLE_TTL", "60")))
+        self._reaper_started = False
 
     def _lock_for(self, key: str) -> threading.Lock:
         with self._bundle_locks_guard:
@@ -271,6 +275,8 @@ class OfficialAssetManager:
             "shaders": shader_count,
             "outputBytes": len(out_bytes),
         }
+        del env, ress_map
+        gc.collect()
         return out_bytes, stats
 
     def get_webgl_bundle(
@@ -327,19 +333,61 @@ class OfficialAssetManager:
         except TypeError:
             return bool(fn()) if bundle_name == "thumbnail/costume" else False
 
+    def _start_thumb_reaper_locked(self) -> None:
+        if self._reaper_started:
+            return
+        self._reaper_started = True
+
+        def _loop() -> None:
+            while True:
+                time.sleep(min(15.0, max(2.0, self._thumb_idle_ttl / 3.0)))
+                self._evict_idle_thumbnail_bundles()
+
+        threading.Thread(target=_loop, name="thumb-idle-reaper", daemon=True).start()
+
+    def _evict_idle_thumbnail_bundles(self) -> int:
+        now = time.monotonic()
+        evicted: list[str] = []
+        with self._thumb_load_lock:
+            for bname in list(self._thumb_caches.keys()):
+                last = self._thumb_last_used.get(bname, 0.0)
+                if now - last < self._thumb_idle_ttl:
+                    continue
+                dlock = self._thumb_decode_locks.get(bname)
+                if dlock is not None and not dlock.acquire(blocking=False):
+                    continue
+                try:
+                    if now - self._thumb_last_used.get(bname, 0.0) >= self._thumb_idle_ttl:
+                        self._thumb_caches.pop(bname, None)
+                        self._thumb_last_used.pop(bname, None)
+                        evicted.append(bname)
+                finally:
+                    if dlock is not None:
+                        dlock.release()
+        if evicted:
+            gc.collect()
+            print(
+                f"[thumb] 缩略图包闲置超过 {int(self._thumb_idle_ttl)}s，已自动释放内存: {', '.join(evicted)}",
+                flush=True,
+            )
+        return len(evicted)
+
     def _ensure_bundle_thumb_index(self, bundle_name: str) -> tuple[str, dict[str, object]]:
         ver, ahash = self._asset_version_key()
         key = (ver, ahash)
         cached = self._thumb_caches.get(bundle_name)
         if cached is not None and cached[0] == key and cached[2]:
+            self._thumb_last_used[bundle_name] = time.monotonic()
             return ver, cached[2]
         with self._thumb_load_lock:
             cached = self._thumb_caches.get(bundle_name)
             if cached is not None and cached[0] == key and cached[2]:
+                self._thumb_last_used[bundle_name] = time.monotonic()
                 return ver, cached[2]
             t0 = time.time()
             unityfs_bytes, source_ref = self.source.load_unityfs_bytes(bundle_name)
             env = UnityPy.load(unityfs_bytes)
+            del unityfs_bytes
             by_pid = {obj.path_id: obj for obj in env.objects if obj.type.name == "Texture2D"}
             index: dict[str, object] = {}
             for obj in env.objects:
@@ -353,20 +401,15 @@ class OfficialAssetManager:
                             index[stem] = tex_obj
                     break
             self._thumb_caches[bundle_name] = (key, env, index)
+            self._thumb_last_used[bundle_name] = time.monotonic()
             self._thumb_decode_locks.setdefault(bundle_name, threading.Lock())
+            self._start_thumb_reaper_locked()
             print(
-                f"[thumb] 已索引缩略图包 {source_ref} ({len(index)} 张缩略图, 耗时 {time.time() - t0:.2f}s)",
+                f"[thumb] 已按需载入缩略图包 {source_ref} ({len(index)} 张缩略图, 耗时 {time.time() - t0:.2f}s, "
+                f"闲置 {int(self._thumb_idle_ttl)}s 后自动释放)",
                 flush=True,
             )
             return ver, index
-
-    def warmup_thumbnail_index(self) -> None:
-        for bname in ("thumbnail/costume", "thumbnail/chara"):
-            try:
-                if self.has_local_thumbnail_bundle(bname):
-                    self._ensure_bundle_thumb_index(bname)
-            except Exception as exc:
-                print(f"[thumb] 后台预热 {bname} 索引失败（忽略，首次访问将重试）: {exc}", flush=True)
 
     def _extract_bundle_thumbnail(
         self,
@@ -393,33 +436,38 @@ class OfficialAssetManager:
             if cand.is_file():
                 return cand
 
-        ver, index = self._ensure_bundle_thumb_index(bundle_name)
-        base_dir = (self.thumb_cache_dir / cache_subdir / ver) if cache_subdir else (self.thumb_cache_dir / ver)
-        chosen_stem = None
-        tex_obj = None
-        for st in stems:
-            cand = base_dir / f"{st}.webp"
-            if cand.is_file():
-                return cand
-            obj = index.get(st)
-            if obj is not None:
-                chosen_stem = st
-                tex_obj = obj
-                break
-
-        if tex_obj is None or chosen_stem is None:
-            raise FileNotFoundError(f"thumbnail not found in {bundle_name}: {stems[0]}")
-
-        out_path = base_dir / f"{chosen_stem}.webp"
-        base_dir.mkdir(parents=True, exist_ok=True)
         decode_lock = self._thumb_decode_locks.setdefault(bundle_name, threading.Lock())
         with decode_lock:
-            if out_path.is_file():
-                return out_path
+            for st in stems:
+                cand = base_dir / f"{st}.webp"
+                if cand.is_file():
+                    return cand
+
+            ver, index = self._ensure_bundle_thumb_index(bundle_name)
+            self._thumb_last_used[bundle_name] = time.monotonic()
+            base_dir = (self.thumb_cache_dir / cache_subdir / ver) if cache_subdir else (self.thumb_cache_dir / ver)
+            chosen_stem = None
+            tex_obj = None
+            for st in stems:
+                cand = base_dir / f"{st}.webp"
+                if cand.is_file():
+                    return cand
+                obj = index.get(st)
+                if obj is not None:
+                    chosen_stem = st
+                    tex_obj = obj
+                    break
+
+            if tex_obj is None or chosen_stem is None:
+                raise FileNotFoundError(f"thumbnail not found in {bundle_name}: {stems[0]}")
+
+            out_path = base_dir / f"{chosen_stem}.webp"
+            base_dir.mkdir(parents=True, exist_ok=True)
             img = tex_obj.read().image
             tmp_path = out_path.with_name(f"{out_path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
             img.save(tmp_path, format="WEBP", quality=85)
             tmp_path.replace(out_path)
+            self._thumb_last_used[bundle_name] = time.monotonic()
             return out_path
 
     def get_costume_thumbnail(self, name: str) -> Path:

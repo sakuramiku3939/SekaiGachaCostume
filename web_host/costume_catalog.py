@@ -2,13 +2,43 @@
 """读取官方 MasterData JSON，提供角色、服装目录与精确三件套/染色 bundle 路径解析。"""
 from __future__ import annotations
 
+import gc
 import json
 import os
 import re
+import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from bundle_converter import OfficialAssetManager
+
+
+def _intern(val: Any) -> str:
+    s = str(val or "")
+    return sys.intern(s) if s else ""
+
+
+class CostumeRec(NamedTuple):
+    id: int
+    seq: int
+    group_id: int
+    character_id: int
+    part_type: str
+    color_id: int
+    name: str
+    color_name: str
+    thumbnail: str
+    rarity: str
+    cos_type: str
+
+
+class ModelRec(NamedTuple):
+    unit: str
+    assetbundle_name: str
+    color_assetbundle_name: str
+    head_type: str
+    part: str
+    thumbnail: str
 
 UNIT_LABELS = {
     "piapro": "VIRTUAL SINGER",
@@ -27,9 +57,9 @@ class CostumeCatalog:
         self.characters: dict[int, dict[str, Any]] = {}
         self.character_units: dict[tuple[int, str], dict[str, Any]] = {}
         self.units_by_character: dict[int, list[str]] = {}
-        self.costumes: dict[int, dict[str, Any]] = {}
-        self.models_by_costume_unit: dict[tuple[int, str], dict[str, Any]] = {}
-        self.models_by_costume_any: dict[int, list[dict[str, Any]]] = {}
+        self.costumes: dict[int, CostumeRec] = {}
+        self.models_by_costume_unit: dict[tuple[int, str], ModelRec] = {}
+        self.model_fallback_by_costume: dict[int, ModelRec] = {}
         self.model_units_by_char: dict[int, set[str]] = {}
         self.default_hair_by_head_unit: dict[tuple[int, str], int] = {}
         self.default_outfit_by_char_unit: dict[tuple[int, str], dict[str, int]] = {}
@@ -60,27 +90,57 @@ class CostumeCatalog:
             if unit not in self.units_by_character[cid]:
                 self.units_by_character[cid].append(unit)
 
-        self.costumes = {int(c["id"]): c for c in self._load_json("costume3ds.json") if "id" in c}
+        self.costumes.clear()
+        raw_costumes = self._load_json("costume3ds.json")
+        for c in raw_costumes:
+            if "id" not in c:
+                continue
+            cid_val = int(c["id"])
+            self.costumes[cid_val] = CostumeRec(
+                id=cid_val,
+                seq=int(c.get("seq") or cid_val),
+                group_id=int(c.get("costume3dGroupId") or 0),
+                character_id=int(c.get("characterId") or 0),
+                part_type=_intern(c.get("partType")),
+                color_id=int(c.get("colorId") or 1),
+                name=_intern(c.get("name")),
+                color_name=_intern(c.get("colorName")),
+                thumbnail=_intern(c.get("assetbundleName")),
+                rarity=_intern(c.get("costume3dRarity")),
+                cos_type=_intern(c.get("costume3dType")),
+            )
+        del raw_costumes
+        gc.collect()
 
         self.models_by_costume_unit.clear()
-        self.models_by_costume_any.clear()
+        self.model_fallback_by_costume.clear()
         self.model_units_by_char.clear()
-        for row in self._load_json("costume3dModels.json"):
+        raw_models = self._load_json("costume3dModels.json")
+        for row in raw_models:
             cos_id = int(row["costume3dId"])
-            unit = str(row.get("unit") or "")
-            self.models_by_costume_unit[(cos_id, unit)] = row
-            self.models_by_costume_any.setdefault(cos_id, []).append(row)
+            unit = _intern(row.get("unit"))
+            mrec = ModelRec(
+                unit=unit,
+                assetbundle_name=_intern(row.get("assetbundleName")),
+                color_assetbundle_name=_intern(row.get("colorAssetbundleName")),
+                head_type=_intern(row.get("headCostume3dAssetbundleType")),
+                part=_intern(row.get("part")),
+                thumbnail=_intern(row.get("thumbnailAssetbundleName")),
+            )
+            self.models_by_costume_unit[(cos_id, unit)] = mrec
+            if cos_id not in self.model_fallback_by_costume:
+                self.model_fallback_by_costume[cos_id] = mrec
             cos = self.costumes.get(cos_id)
-            if cos is not None and unit:
-                cid = int(cos.get("characterId") or 0)
-                if cid > 0:
-                    self.model_units_by_char.setdefault(cid, set()).add(unit)
+            if cos is not None and unit and cos.character_id > 0:
+                self.model_units_by_char.setdefault(cos.character_id, set()).add(unit)
+        del raw_models
+        gc.collect()
 
         self.default_hair_by_head_unit.clear()
         for row in self._load_json("costume3dModelDefaultHairs.json"):
             head_id = int(row["headCostume3dId"])
             hair_id = int(row["hairCostume3dId"])
-            unit = str(row.get("unit") or "")
+            unit = _intern(row.get("unit"))
             self.default_hair_by_head_unit[(head_id, unit)] = hair_id
 
         self.default_outfit_by_char_unit.clear()
@@ -88,7 +148,7 @@ class CostumeCatalog:
             if row.get("characterType") != "game_character":
                 continue
             cid = int(row.get("characterId") or 0)
-            unit = str(row.get("unit") or "")
+            unit = _intern(row.get("unit"))
             if cid <= 0 or not unit:
                 continue
             if (cid, unit) not in self.default_outfit_by_char_unit:
@@ -99,29 +159,31 @@ class CostumeCatalog:
                 }
 
         raw_cards = self._load_json("cards.json")
-        cards_by_id = {int(c["id"]): c for c in raw_cards if "id" in c}
+        card_meta_by_id = {
+            int(c["id"]): (int(c.get("characterId") or 0), _intern(c.get("prefix")))
+            for c in raw_cards
+            if "id" in c
+        }
         self.own_card_groups_by_char.clear()
         self.own_card_ids_by_char.clear()
         self.card_prefix_by_char_group.clear()
         self.card_prefix_by_costume_id.clear()
         for row in self._load_json("cardCostume3ds.json"):
-            card = cards_by_id.get(int(row.get("cardId") or 0))
+            meta = card_meta_by_id.get(int(row.get("cardId") or 0))
             cos_id = int(row.get("costume3dId") or 0)
-            if not card or cos_id <= 0:
+            if not meta or cos_id <= 0:
                 continue
-            cid = int(card.get("characterId") or 0)
-            prefix = str(card.get("prefix") or "")
+            cid, prefix = meta
             cos = self.costumes.get(cos_id)
-            if cid <= 0 or not cos:
+            if cid <= 0 or cos is None:
                 continue
             self.own_card_ids_by_char.setdefault(cid, set()).add(cos_id)
             if prefix:
                 self.card_prefix_by_costume_id.setdefault(cos_id, prefix)
-            grp = int(cos.get("costume3dGroupId") or 0)
-            if grp > 0:
-                self.own_card_groups_by_char.setdefault(cid, set()).add(grp)
+            if cos.group_id > 0:
+                self.own_card_groups_by_char.setdefault(cid, set()).add(cos.group_id)
                 if prefix:
-                    self.card_prefix_by_char_group.setdefault((cid, grp), prefix)
+                    self.card_prefix_by_char_group.setdefault((cid, cos.group_id), prefix)
 
         raw_cards.sort(key=lambda c: (int(c.get("releaseAt") or 0), int(c.get("id") or 0)), reverse=True)
         valid_gacha_rarities = {"rarity_2", "rarity_3", "rarity_4", "rarity_birthday"}
@@ -133,34 +195,35 @@ class CostumeCatalog:
         self.cards = []
         for c in raw_cards:
             ab = str(c.get("assetbundleName") or "")
-            rarity = str(c.get("cardRarityType") or "")
+            rarity = _intern(c.get("cardRarityType"))
             if not ab or rarity not in valid_gacha_rarities:
                 continue
             cid = int(c.get("characterId") or 0)
             ch = self.characters.get(cid, {})
-            ch_name = f"{ch.get('firstName') or ''}{ch.get('givenName') or ''}".strip()
+            ch_name = _intern(f"{ch.get('firstName') or ''}{ch.get('givenName') or ''}".strip())
             self.cards.append({
                 "id": int(c["id"]),
                 "characterId": cid,
                 "characterName": ch_name,
                 "assetbundleName": ab,
                 "rarity": rarity,
-                "attr": str(c.get("attr") or ""),
+                "attr": _intern(c.get("attr")),
                 "prefix": clean_card_text(c.get("prefix")),
                 "phrase": clean_card_text(c.get("gachaPhrase")),
-                "supportUnit": str(c.get("supportUnit") or "none"),
+                "supportUnit": _intern(c.get("supportUnit") or "none"),
                 "releaseAt": int(c.get("releaseAt") or 0),
                 "afterTrainingOnly": str(c.get("initialSpecialTrainingStatus") or "") == "done",
             })
+        del raw_cards, card_meta_by_id
+        gc.collect()
 
-    def _model_for(self, costume_id: int, unit: str) -> dict[str, Any] | None:
+    def _model_for(self, costume_id: int, unit: str) -> ModelRec | None:
         if costume_id <= 0:
             return None
         row = self.models_by_costume_unit.get((costume_id, unit))
         if row is not None:
             return row
-        rows = self.models_by_costume_any.get(costume_id)
-        return rows[0] if rows else None
+        return self.model_fallback_by_costume.get(costume_id)
 
     def _figure_suffix(self, character: dict[str, Any]) -> str:
         figure = str(character.get("figure") or "ladies")
@@ -264,23 +327,23 @@ class CostumeCatalog:
 
     def list_costumes(self, character_id: int, unit: str) -> dict[str, Any]:
         parts: dict[str, list[dict[str, Any]]] = {"body": [], "hair": [], "head": []}
+        own_groups = self.own_card_groups_by_char.get(character_id, set())
+        own_ids = self.own_card_ids_by_char.get(character_id, set())
         for cos in self.costumes.values():
-            if int(cos.get("characterId") or 0) != character_id:
+            if cos.character_id != character_id:
                 continue
-            part_type = str(cos.get("partType") or "")
+            part_type = cos.part_type
             if part_type not in parts:
                 continue
-            cos_id = int(cos["id"])
+            cos_id = cos.id
             model = self.models_by_costume_unit.get((cos_id, unit))
             if model is None:
                 continue
-            name = str(cos.get("name") or "")
-            color_name = str(cos.get("colorName") or "")
+            name = cos.name
+            color_name = cos.color_name
             label = f"{name} / {color_name}" if color_name and color_name not in name else name
-            grp_id = int(cos.get("costume3dGroupId") or 0)
-            cos_type = str(cos.get("costume3dType") or "")
-            own_groups = self.own_card_groups_by_char.get(character_id, set())
-            own_ids = self.own_card_ids_by_char.get(character_id, set())
+            grp_id = cos.group_id
+            cos_type = cos.cos_type
             is_own_card = (
                 cos_id in own_ids
                 or (grp_id > 0 and grp_id in own_groups)
@@ -293,22 +356,22 @@ class CostumeCatalog:
             )
             parts[part_type].append({
                 "id": cos_id,
-                "seq": int(cos.get("seq") or cos_id),
+                "seq": cos.seq,
                 "groupId": grp_id,
                 "name": name,
-                "colorId": int(cos.get("colorId") or 1),
+                "colorId": cos.color_id,
                 "colorName": color_name,
                 "label": label,
                 # 优先使用 costume3dModels 按 (costume3dId, unit) 指定的缩略图名（如各 SEKAI ミク默认发型 hair_default_22..26）
-                "thumbnail": str(model.get("thumbnailAssetbundleName") or cos.get("assetbundleName") or ""),
-                "rarity": str(cos.get("costume3dRarity") or ""),
+                "thumbnail": model.thumbnail or cos.thumbnail,
+                "rarity": cos.rarity,
                 "isOwnCard": is_own_card,
                 "cardPrefix": card_prefix,
                 "costume3dType": cos_type,
-                "headType": str(model.get("headCostume3dAssetbundleType") or ""),
-                "assetbundleName": str(model.get("assetbundleName") or ""),
-                "colorAssetbundleName": str(model.get("colorAssetbundleName") or ""),
-                "part": str(model.get("part") or ""),
+                "headType": model.head_type,
+                "assetbundleName": model.assetbundle_name,
+                "colorAssetbundleName": model.color_assetbundle_name,
+                "part": model.part,
                 "defaultHairId": self.default_hair_by_head_unit.get((cos_id, unit), 0),
             })
 
@@ -345,33 +408,33 @@ class CostumeCatalog:
         if not body_model:
             raise ValueError(f"body costume3dModel not found: bodyId={body_id}, unit={unit}")
 
-        head_type = str(head_model.get("headCostume3dAssetbundleType") or "") if head_model else ""
-        use_head_and_hair = head_type == "head_and_hair" and bool(head_model and head_model.get("assetbundleName"))
+        head_type = head_model.head_type if head_model else ""
+        use_head_and_hair = head_type == "head_and_hair" and bool(head_model and head_model.assetbundle_name)
 
         # 与官方 ModelUtility.CreateCharacterModelPartsGroup 完全一致：
         # head_and_hair 时 face 直接用 head 的 assetbundleName（自含 Face+Hair+Acc），不加载独立 accessory；
         # 否则 face 用 hair 的 assetbundleName，accessory 用 head_optional。
         if use_head_and_hair:
-            face_source_name = str(head_model["assetbundleName"])
+            face_source_name = head_model.assetbundle_name
         else:
-            face_source_name = str((hair_model or {}).get("assetbundleName") or "")
+            face_source_name = hair_model.assetbundle_name if hair_model else ""
 
         face_bundle = self._resolve_face_bundle(face_source_name, head_type if use_head_and_hair else None)
-        body_raw_name = str(body_model.get("assetbundleName") or "")
+        body_raw_name = body_model.assetbundle_name
         body_bundle = self._resolve_body_bundle(character, body_raw_name)
         body_color_bundle = self._resolve_body_color_bundle(
-            character, body_raw_name, str(body_model.get("colorAssetbundleName") or "")
+            character, body_raw_name, body_model.color_assetbundle_name
         )
 
         accessory_bundle = None
         accessory_color_bundle = None
         accessory_part = ""
-        if head_model and not use_head_and_hair and head_model.get("assetbundleName"):
-            opt_name = str(head_model["assetbundleName"])
+        if head_model and not use_head_and_hair and head_model.assetbundle_name:
+            opt_name = head_model.assetbundle_name
             accessory_bundle = self._resolve_head_optional_bundle(opt_name)
-            accessory_part = str(head_model.get("part") or "")
+            accessory_part = head_model.part
             accessory_color_bundle = self._resolve_head_optional_color_bundle(
-                opt_name, str(head_model.get("colorAssetbundleName") or "")
+                opt_name, head_model.color_assetbundle_name
             )
 
         if not body_bundle:

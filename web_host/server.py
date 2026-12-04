@@ -7,6 +7,7 @@ import json
 import mimetypes
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -485,21 +486,33 @@ def main() -> int:
         thumb_cache_dir=args.thumb_cache_dir.resolve(),
         provider_path=provider_path,
     )
-    threading.Thread(target=state.assets.warmup_thumbnail_index, daemon=True).start()
 
     class BoundHandler(GachaCostumeHandler):
         pass
 
     BoundHandler.state = state
     httpd = ThreadingHTTPServer((args.host, args.port), BoundHandler)
+
+    pid_file = PROJECT_ROOT / ".local_cache" / "server.pid"
+    try:
+        pid_file.parent.mkdir(parents=True, exist_ok=True)
+        pid_file.write_text(f"{os.getpid()}\n", encoding="utf-8")
+    except Exception:
+        pass
+
+    def _handle_sigterm(_signum: int, _frame: object) -> None:
+        raise KeyboardInterrupt()
+
+    signal.signal(signal.SIGTERM, _handle_sigterm)
+
     vinfo = state.assets.asset_version_info()
-    print(f"SekaiGachaCostume 本机服务已启动：http://{args.host}:{args.port}/", flush=True)
+    print(f"SekaiGachaCostume 本机服务已启动：http://{args.host}:{args.port}/ (PID={os.getpid()})", flush=True)
     print(f"  资源模式   : {vinfo.get('sourceMode', 'local_dir')}", flush=True)
     print(f"  MasterData : {state.master_dir} ({len(state.catalog.characters)} 角色 / {len(state.catalog.costumes)} 服装)", flush=True)
     print(f"  本地资源池 : {state.asset_dir}", flush=True)
     print(f"  WebGL 目录 : {state.webgl_dir} (ready={(state.webgl_dir / 'index.html').is_file()})", flush=True)
     print(f"  转包缓存   : {args.cache_dir.resolve()}", flush=True)
-    print(f"  缩略图缓存 : {args.thumb_cache_dir.resolve()}", flush=True)
+    print(f"  缩略图缓存 : {args.thumb_cache_dir.resolve()}（按需解码，闲置 {int(state.assets._thumb_idle_ttl)}s 自动释放索引内存）", flush=True)
     print(f"  FFmpeg     : {state.ffmpeg_path or '未检测到（录制将使用浏览器直出）'} (VideoToolbox={state.has_videotoolbox})", flush=True)
     if len(state.catalog.characters) == 0:
         print(
@@ -509,6 +522,14 @@ def main() -> int:
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
+        try:
+            if pid_file.is_file() and pid_file.read_text(encoding="utf-8").strip() == str(os.getpid()):
+                pid_file.unlink()
+        except Exception:
+            pass
         print("\n服务已停止。", flush=True)
     return 0
 

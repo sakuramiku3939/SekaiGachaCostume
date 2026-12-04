@@ -94,10 +94,16 @@ brew install ffmpeg
 
 > **提示**：如果你有自己的资源存储/镜像方案，可参考 [`web_host/asset_provider.example.py`](web_host/asset_provider.example.py) 实现自定义提供器并通过 `--provider` 挂载（或在本机创建已加入 `.gitignore` 的 `web_host/local_asset_provider.py`）。
 
-### 4. 启动本地服务
+### 4. 启动与关闭本地服务
 
 ```bash
 ./start_server.sh
+```
+
+停止本地服务（释放后台内存）：
+
+```bash
+./kill_server.sh
 ```
 
 或自定义目录与端口启动：
