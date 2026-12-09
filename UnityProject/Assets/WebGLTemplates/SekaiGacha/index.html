@@ -349,8 +349,167 @@
           };
         });
       }
+      var activeRecording = null;
+
+      function pickRecorderMimeType() {
+        if (typeof MediaRecorder === "undefined" || typeof MediaRecorder.isTypeSupported !== "function") return "";
+        var candidates = [
+          "video/webm;codecs=vp9,opus",
+          "video/webm;codecs=vp8,opus",
+          "video/webm;codecs=vp9",
+          "video/webm;codecs=vp8",
+          "video/webm",
+          "video/mp4"
+        ];
+        for (var i = 0; i < candidates.length; i++) {
+          try {
+            if (MediaRecorder.isTypeSupported(candidates[i])) return candidates[i];
+          } catch (e) {}
+        }
+        return "";
+      }
+
+      function handleScreenshotCommand() {
+        var recorder = window.SekaiGachaRecorder;
+        if (!recorder || typeof recorder.captureScreenshotBlob !== "function") {
+          report("screenshot-result", { ok: false, error: "capture_unsupported" });
+          return;
+        }
+        recorder.captureScreenshotBlob().then(function (res) {
+          var reader = new FileReader();
+          reader.onloadend = function () {
+            if (typeof reader.result === "string" && reader.result.indexOf("data:image/") === 0) {
+              report("screenshot-result", { ok: true, dataUrl: reader.result, width: res.width, height: res.height });
+            } else {
+              report("screenshot-result", { ok: false, error: "encode_data_url_failed" });
+            }
+          };
+          reader.onerror = function () {
+            report("screenshot-result", { ok: false, error: "encode_data_url_failed" });
+          };
+          reader.readAsDataURL(res.blob);
+        }).catch(function (err) {
+          report("screenshot-result", { ok: false, error: String(err && err.message ? err.message : err) });
+        });
+      }
+
+      function stopActiveRecording() {
+        if (!activeRecording) {
+          report("record-state", { recording: false, elapsedMs: 0 });
+          return;
+        }
+        var rec = activeRecording.mediaRecorder;
+        if (rec && rec.state !== "inactive") {
+          try { rec.stop(); } catch (e) {}
+        }
+      }
+
+      function startActiveRecording(fps) {
+        if (activeRecording) {
+          stopActiveRecording();
+        }
+        var recorderApi = window.SekaiGachaRecorder;
+        if (typeof MediaRecorder === "undefined" || !recorderApi || typeof recorderApi.createCaptureStream !== "function") {
+          report("record-state", { recording: false, elapsedMs: 0 });
+          report("record-result", { ok: false, error: "capture_unsupported" });
+          return;
+        }
+        var capture;
+        try {
+          capture = recorderApi.createCaptureStream(typeof fps === "number" && fps > 0 ? fps : 60);
+        } catch (err) {
+          report("record-state", { recording: false, elapsedMs: 0 });
+          report("record-result", { ok: false, error: String(err && err.message ? err.message : err) });
+          return;
+        }
+
+        var mimeType = pickRecorderMimeType();
+        var options = { videoBitsPerSecond: 12000000, audioBitsPerSecond: 192000 };
+        if (mimeType) options.mimeType = mimeType;
+
+        var mediaRecorder;
+        try {
+          mediaRecorder = new MediaRecorder(capture.stream, options);
+        } catch (err1) {
+          try {
+            mediaRecorder = new MediaRecorder(capture.stream);
+          } catch (err2) {
+            try { capture.stop(); } catch (e) {}
+            report("record-state", { recording: false, elapsedMs: 0 });
+            report("record-result", { ok: false, error: String(err2 && err2.message ? err2.message : err2) });
+            return;
+          }
+        }
+
+        var chunks = [];
+        var startedAt = Date.now();
+        var finished = false;
+        var tickTimer = null;
+
+        function cleanup(emitInactive) {
+          if (tickTimer !== null) { clearInterval(tickTimer); tickTimer = null; }
+          if (activeRecording && activeRecording.mediaRecorder === mediaRecorder) {
+            activeRecording = null;
+          }
+          try { capture.stop(); } catch (e) {}
+          if (emitInactive) {
+            report("record-state", { recording: false, elapsedMs: Date.now() - startedAt });
+          }
+        }
+
+        mediaRecorder.ondataavailable = function (ev) {
+          if (ev && ev.data && ev.data.size > 0) chunks.push(ev.data);
+        };
+        mediaRecorder.onerror = function (ev) {
+          if (finished) return;
+          finished = true;
+          cleanup(true);
+          var errMsg = (ev && ev.error && ev.error.message) ? ev.error.message : "record_error";
+          report("record-result", { ok: false, error: String(errMsg) });
+        };
+        mediaRecorder.onstop = function () {
+          if (finished) return;
+          finished = true;
+          var actualMime = mediaRecorder.mimeType || mimeType || "video/webm";
+          cleanup(true);
+          try {
+            var blob = new Blob(chunks, { type: actualMime });
+            report("record-result", { ok: true, mimeType: actualMime, blob: blob });
+          } catch (err) {
+            report("record-result", { ok: false, error: String(err && err.message ? err.message : err) });
+          }
+        };
+
+        activeRecording = { mediaRecorder: mediaRecorder, capture: capture, startedAt: startedAt };
+        try {
+          mediaRecorder.start(250);
+          report("record-state", { recording: true, elapsedMs: 0 });
+          tickTimer = setInterval(function () {
+            if (!activeRecording || activeRecording.mediaRecorder !== mediaRecorder) return;
+            report("record-state", { recording: true, elapsedMs: Date.now() - startedAt });
+          }, 250);
+        } catch (err) {
+          finished = true;
+          cleanup(true);
+          report("record-result", { ok: false, error: String(err && err.message ? err.message : err) });
+        }
+      }
+
       window.addEventListener("message", function (event) {
         if (event.source !== window.parent || !event.data || typeof event.data.type !== "string" || event.data.type.indexOf(PREFIX) !== 0) return;
+        var cmd = event.data.type.slice(PREFIX.length);
+        if (cmd === "screenshot") {
+          handleScreenshotCommand();
+          return;
+        }
+        if (cmd === "record-start") {
+          startActiveRecording(event.data.fps);
+          return;
+        }
+        if (cmd === "record-stop") {
+          stopActiveRecording();
+          return;
+        }
         window.SekaiGachaHost.inbox.push(JSON.stringify(event.data));
       });
       if (embedded) {
@@ -359,7 +518,7 @@
           var k = (ev.key || "").toLowerCase();
           if (k === "r" || k === "s") {
             ev.preventDefault();
-            window.SekaiGachaHost.post({ type: PREFIX + "hotkey", key: k });
+            window.SekaiGachaHost.post({ type: PREFIX + "hotkey", v: 1, key: k });
           }
         });
       }
@@ -631,6 +790,36 @@
         });
       }
 
+      function loadImageUrl(url) {
+        if (typeof url !== "string" || !url) {
+          return Promise.resolve({ ok: false, status: 0, error: "empty_url" });
+        }
+        var controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+        var timer = controller ? setTimeout(function () { controller.abort(); }, REQUEST_TIMEOUT_MS) : null;
+        var init = { method: "GET", mode: "cors", credentials: "omit" };
+        if (controller) init.signal = controller.signal;
+        function clearTimer() {
+          if (timer !== null) { clearTimeout(timer); timer = null; }
+        }
+        return fetch(url, init).then(function (response) {
+          clearTimer();
+          if (!response.ok) {
+            return { ok: false, status: response.status, error: "HTTP " + response.status };
+          }
+          return response.blob().then(function (blob) {
+            if (!blob || blob.size === 0) {
+              return { ok: false, status: response.status, error: "empty_response" };
+            }
+            return decodeImageBlob(blob).then(function (decoded) {
+              return { ok: true, width: decoded.width, height: decoded.height, pixels: decoded.pixels, status: 200 };
+            });
+          });
+        }).catch(function (err) {
+          clearTimer();
+          return { ok: false, status: 0, error: String(err && err.message ? err.message : err) };
+        });
+      }
+
       var assetApi = {
         cacheName: CACHE_NAME,
         maxCacheEntries: DEFAULT_MAX_CACHE_ENTRIES,
@@ -638,6 +827,7 @@
         fetchImageBlob: fetchImageBlob,
         decodeImageBlob: decodeImageBlob,
         loadImage: loadImage,
+        loadImageUrl: loadImageUrl,
         _jobs: { nextId: 1, map: {} }
       };
       window.SekaiGachaAssets = assetApi;

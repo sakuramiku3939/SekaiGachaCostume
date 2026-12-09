@@ -190,19 +190,6 @@ namespace SekaiGacha
                 spec = null;
                 return true;
             }
-            var urls = obj["bundleUrls"] as JObject;
-            if (urls == null)
-            {
-                spec = null;
-                return true;
-            }
-            string bodyUrl = (string)urls["body"] ?? "";
-            string faceUrl = (string)urls["face"] ?? "";
-            if (string.IsNullOrEmpty(bodyUrl) || string.IsNullOrEmpty(faceUrl))
-            {
-                spec = null;
-                return true;
-            }
 
             Color[] skinColors = null;
             if (obj["skinColors"] is JArray skinArr && skinArr.Count >= 3)
@@ -223,10 +210,16 @@ namespace SekaiGacha
             }
 
             float height = 1.58f;
+            bool normalizeHeight = obj["normalizeHeight"] != null && obj["normalizeHeight"].Type == JTokenType.Boolean && (bool)obj["normalizeHeight"];
             if (obj["heightMeters"] != null && (obj["heightMeters"].Type == JTokenType.Float || obj["heightMeters"].Type == JTokenType.Integer))
             {
                 float h = (float)obj["heightMeters"];
                 if (h >= 0.8f && h <= 2.5f) height = h;
+            }
+            else if (obj["heightCm"] != null && (obj["heightCm"].Type == JTokenType.Float || obj["heightCm"].Type == JTokenType.Integer))
+            {
+                float cm = (float)obj["heightCm"];
+                if (cm >= 80f && cm <= 250f) height = normalizeHeight ? 1.58f : (cm / 100f);
             }
 
             int charId = 21;
@@ -242,23 +235,100 @@ namespace SekaiGacha
                 stripExtra = (bool)obj["stripExtraCurves"];
             }
 
-            bool stripDonorAcc = true;
-            if (obj["stripDonorAcc"] != null && obj["stripDonorAcc"].Type == JTokenType.Boolean)
+            string mode = (string)obj["mode"] ?? "";
+            bool isCanonical = string.Equals(mode, "canonical", StringComparison.OrdinalIgnoreCase)
+                || (obj["bundleUrls"] == null && obj["body"] is JObject && obj["face"] is JObject);
+
+            if (isCanonical)
             {
-                stripDonorAcc = (bool)obj["stripDonorAcc"];
+                var bodyPart = ReadCanonicalPart(obj["body"] as JObject);
+                var facePart = ReadCanonicalPart(obj["face"] as JObject);
+                if (bodyPart == null || !bodyPart.IsValid || facePart == null || !facePart.IsValid)
+                {
+                    spec = null;
+                    return true;
+                }
+
+                var accObj = obj["accessory"] as JObject;
+                var accPart = ReadCanonicalPart(accObj);
+                string attachPoint = (string)accObj?["attachPoint"] ?? (string)obj["attachPoint"] ?? (string)obj["accessoryPart"] ?? "Head";
+                string optTransformUrl = (string)accObj?["optionalTransformUrl"] ?? "";
+
+                var hsObj = obj["hairSwap"] as JObject;
+                bool hsEnabled = hsObj != null && hsObj["enabled"]?.Type == JTokenType.Boolean && (bool)hsObj["enabled"];
+                var donorHairPart = hsEnabled ? ReadCanonicalPart(hsObj["donorHair"] as JObject) : null;
+
+                bool stripDonorAcc = true;
+                if (hsObj != null && hsObj["stripDonorAcc"]?.Type == JTokenType.Boolean)
+                    stripDonorAcc = (bool)hsObj["stripDonorAcc"];
+                else if (obj["stripDonorAcc"]?.Type == JTokenType.Boolean)
+                    stripDonorAcc = (bool)obj["stripDonorAcc"];
+
+                var tweaks = ReadHairTweaks((hsObj?["tweaks"] as JObject) ?? (obj["hairTweaks"] as JObject));
+
+                spec = new GachaCostumeSpec
+                {
+                    Mode = "canonical",
+                    CharacterId = charId,
+                    Unit = (string)obj["unit"] ?? "piapro",
+                    HeightMeters = height,
+                    SkinColors = skinColors,
+                    FaceId = (string)obj["faceId"] ?? "",
+                    DonorFaceId = (string)obj["donorFaceId"] ?? "",
+                    AccessoryPart = attachPoint,
+                    CanonicalBody = bodyPart,
+                    BodyColorUrls = ReadColorUrls(obj["bodyColors"] as JObject),
+                    CanonicalFace = facePart,
+                    CanonicalAccessory = accPart,
+                    AccessoryColorUrls = ReadColorUrls(obj["accessoryColors"] as JObject),
+                    OptionalTransformUrl = optTransformUrl,
+                    CanonicalDonorHair = donorHairPart,
+                    FitDeltaBase64 = hsEnabled ? ((string)hsObj["fitDeltaBase64"] ?? "") : "",
+                    HairMainDataUrl = hsEnabled ? ((string)hsObj["hairMainDataUrl"] ?? "") : "",
+                    HairShadowDataUrl = hsEnabled ? ((string)hsObj["hairShadowDataUrl"] ?? "") : "",
+                    HairPosXMainDataUrl = hsEnabled ? ((string)hsObj["hairPosXMainDataUrl"] ?? "") : "",
+                    HairPosXShadowDataUrl = hsEnabled ? ((string)hsObj["hairPosXShadowDataUrl"] ?? "") : "",
+                    FaceMainDataUrl = hsEnabled ? ((string)hsObj["faceMainDataUrl"] ?? "") : "",
+                    FaceShadowDataUrl = hsEnabled ? ((string)hsObj["faceShadowDataUrl"] ?? "") : "",
+                    StripExtraCurves = stripExtra,
+                    StripDonorAcc = stripDonorAcc,
+                    HairTweaks = tweaks,
+                };
+                return true;
             }
 
-            var tweaks = ReadHairTweaks(obj["hairTweaks"] as JObject);
+            var urls = obj["bundleUrls"] as JObject;
+            if (urls == null)
+            {
+                spec = null;
+                return true;
+            }
+            string bodyUrl = (string)urls["body"] ?? "";
+            string faceUrl = (string)urls["face"] ?? "";
+            if (string.IsNullOrEmpty(bodyUrl) || string.IsNullOrEmpty(faceUrl))
+            {
+                spec = null;
+                return true;
+            }
+
+            bool legacyStripDonorAcc = true;
+            if (obj["stripDonorAcc"] != null && obj["stripDonorAcc"].Type == JTokenType.Boolean)
+            {
+                legacyStripDonorAcc = (bool)obj["stripDonorAcc"];
+            }
+
+            var legacyTweaks = ReadHairTweaks(obj["hairTweaks"] as JObject);
 
             spec = new GachaCostumeSpec
             {
+                Mode = "bundle",
                 CharacterId = charId,
                 Unit = (string)obj["unit"] ?? "piapro",
                 HeightMeters = height,
                 SkinColors = skinColors,
                 FaceId = (string)obj["faceId"] ?? "",
                 DonorFaceId = (string)obj["donorFaceId"] ?? "",
-                AccessoryPart = (string)obj["accessoryPart"] ?? "Head",
+                AccessoryPart = (string)obj["accessoryPart"] ?? (string)obj["attachPoint"] ?? "Head",
                 BodyUrl = bodyUrl,
                 BodyColorUrl = (string)urls["bodyColor"] ?? "",
                 FaceUrl = faceUrl,
@@ -270,10 +340,46 @@ namespace SekaiGacha
                 DonorHairPosXShadowUrl = (string)urls["donorHairPosXShadow"] ?? "",
                 IdleMotionUrl = (string)urls["idleMotion"] ?? "",
                 StripExtraCurves = stripExtra,
-                StripDonorAcc = stripDonorAcc,
-                HairTweaks = tweaks,
+                StripDonorAcc = legacyStripDonorAcc,
+                HairTweaks = legacyTweaks,
             };
             return true;
+        }
+
+        static GachaCanonicalPartSpec ReadCanonicalPart(JObject obj)
+        {
+            if (obj == null) return null;
+            string modelUrl = (string)obj["modelUrl"] ?? "";
+            if (string.IsNullOrEmpty(modelUrl)) return null;
+            var part = new GachaCanonicalPartSpec
+            {
+                ModelUrl = modelUrl,
+                ComponentsUrl = (string)obj["componentsUrl"] ?? "",
+            };
+            if (obj["textures"] is JObject texMap)
+            {
+                foreach (var prop in texMap.Properties())
+                {
+                    if (int.TryParse(prop.Name, out int idx) && prop.Value.Type == JTokenType.String)
+                    {
+                        string url = (string)prop.Value;
+                        if (!string.IsNullOrEmpty(url)) part.Textures[idx] = url;
+                    }
+                }
+            }
+            return part;
+        }
+
+        static GachaColorUrlsSpec ReadColorUrls(JObject obj)
+        {
+            if (obj == null) return null;
+            var spec = new GachaColorUrlsSpec
+            {
+                ColorUrl = (string)obj["colorUrl"] ?? "",
+                ShadowUrl = (string)obj["shadowUrl"] ?? "",
+                ValueUrl = (string)obj["valueUrl"] ?? "",
+            };
+            return spec.Any ? spec : null;
         }
 
         static GachaHairTweaks ReadHairTweaks(JObject obj)

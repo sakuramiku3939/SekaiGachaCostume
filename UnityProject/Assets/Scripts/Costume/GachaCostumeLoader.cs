@@ -15,9 +15,10 @@ using UnityEngine.Timeline;
 
 namespace SekaiGacha
 {
-    // 宿主通过 sekai-gacha:costume 传入的换装配置。
+    // 宿主通过 sekai-gacha:costume 传入的换装配置（同时支持 Route A 规范 GLB 与旧版 AssetBundle URL）。
     public sealed class GachaCostumeSpec
     {
+        public string Mode = "bundle";
         public int CharacterId = 21;
         public string Unit = "piapro";
         public float HeightMeters = 1.58f;
@@ -25,6 +26,7 @@ namespace SekaiGacha
         public string FaceId = "";
         public string DonorFaceId = "";
         public string AccessoryPart = "Head";
+        // Legacy Route B AssetBundle URLs
         public string BodyUrl = "";
         public string BodyColorUrl = "";
         public string FaceUrl = "";
@@ -35,15 +37,66 @@ namespace SekaiGacha
         public string DonorHairPosXMainUrl = "";
         public string DonorHairPosXShadowUrl = "";
         public string IdleMotionUrl = "";
+        // Canonical Route A storage.pjsk.moe GLB + PNG + components.json + inline browser hair-swap overrides
+        public GachaCanonicalPartSpec CanonicalBody;
+        public GachaColorUrlsSpec BodyColorUrls;
+        public GachaCanonicalPartSpec CanonicalFace;
+        public GachaCanonicalPartSpec CanonicalAccessory;
+        public GachaColorUrlsSpec AccessoryColorUrls;
+        public string OptionalTransformUrl = "";
+        public GachaCanonicalPartSpec CanonicalDonorHair;
+        public string FitDeltaBase64 = "";
+        public string HairMainDataUrl = "";
+        public string HairShadowDataUrl = "";
+        public string HairPosXMainDataUrl = "";
+        public string HairPosXShadowDataUrl = "";
+        public string FaceMainDataUrl = "";
+        public string FaceShadowDataUrl = "";
         public bool StripExtraCurves = true;
         public bool StripDonorAcc = true;
         public GachaHairTweaks HairTweaks = GachaHairTweaks.Default;
 
-        public bool IsValid => !string.IsNullOrEmpty(BodyUrl) && !string.IsNullOrEmpty(FaceUrl);
-        public bool HasDonorHair => !string.IsNullOrEmpty(DonorHairUrl);
+        public bool IsCanonical => string.Equals(Mode, "canonical", StringComparison.OrdinalIgnoreCase);
 
-        public string BundleCacheKey =>
-            string.Join("|",
+        public bool IsValid => IsCanonical
+            ? (CanonicalBody != null && CanonicalBody.IsValid && CanonicalFace != null && CanonicalFace.IsValid)
+            : (!string.IsNullOrEmpty(BodyUrl) && !string.IsNullOrEmpty(FaceUrl));
+
+        public bool HasDonorHair => IsCanonical
+            ? (CanonicalDonorHair != null && CanonicalDonorHair.IsValid)
+            : !string.IsNullOrEmpty(DonorHairUrl);
+
+        static string FastFingerprint(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return "";
+            uint hash = 2166136261u;
+            for (int i = 0; i < value.Length; i++)
+            {
+                hash ^= value[i];
+                hash *= 16777619u;
+            }
+            return value.Length + ":" + hash.ToString("x8");
+        }
+
+        public string BundleCacheKey => IsCanonical
+            ? string.Join("|",
+                "canonical",
+                CanonicalBody != null ? CanonicalBody.CacheKey() : "",
+                BodyColorUrls != null ? BodyColorUrls.CacheKey() : "",
+                CanonicalFace != null ? CanonicalFace.CacheKey() : "",
+                CanonicalAccessory != null ? CanonicalAccessory.CacheKey() : "",
+                AccessoryColorUrls != null ? AccessoryColorUrls.CacheKey() : "",
+                OptionalTransformUrl ?? "",
+                CanonicalDonorHair != null ? CanonicalDonorHair.CacheKey() : "",
+                FastFingerprint(FitDeltaBase64),
+                FastFingerprint(HairMainDataUrl),
+                FastFingerprint(HairShadowDataUrl),
+                FastFingerprint(HairPosXMainDataUrl),
+                FastFingerprint(HairPosXShadowDataUrl),
+                FastFingerprint(FaceMainDataUrl),
+                FastFingerprint(FaceShadowDataUrl))
+            : string.Join("|",
+                "bundle",
                 BodyUrl ?? "",
                 BodyColorUrl ?? "",
                 FaceUrl ?? "",
@@ -56,13 +109,14 @@ namespace SekaiGacha
                 IdleMotionUrl ?? "");
 
         public string SpecKey =>
-            $"{CharacterId}|{Unit}|{HeightMeters:F4}|{FaceId}|{DonorFaceId}|{AccessoryPart}|{StripExtraCurves}|{StripDonorAcc}|{BundleCacheKey}|" +
+            $"{Mode}|{CharacterId}|{Unit}|{HeightMeters:F4}|{FaceId}|{DonorFaceId}|{AccessoryPart}|{StripExtraCurves}|{StripDonorAcc}|{BundleCacheKey}|" +
             (SkinColors != null && SkinColors.Length >= 3
                 ? $"{UnityEngine.ColorUtility.ToHtmlStringRGB(SkinColors[0])},{UnityEngine.ColorUtility.ToHtmlStringRGB(SkinColors[1])},{UnityEngine.ColorUtility.ToHtmlStringRGB(SkinColors[2])}"
                 : "default");
     }
 
-    // 负责按需下载 WebGL 转包后的官方 3D 服装 AssetBundle，按官方 ModelUtility 流程拼装并替换 MainTimeline 角色。
+    // 负责按需加载 3D 服装（支持 Route A 公开存储桶 GLB+components.json 直读与旧版 WebGL AssetBundle），
+    // 按官方 ModelUtility 流程拼装并替换 MainTimeline 角色。
     public sealed class GachaCostumeLoader : IDisposable
     {
         static readonly Color[] DefaultSkinColors =
@@ -72,7 +126,10 @@ namespace SekaiGacha
             new Color32(204, 152, 163, 255),
         };
 
+        readonly GachaResources defaultResources;
         string loadedBundleKey;
+        bool loadedIsCanonical;
+        // Route B AssetBundles
         AssetBundle bodyBundle;
         AssetBundle bodyColorBundle;
         AssetBundle faceBundle;
@@ -80,11 +137,30 @@ namespace SekaiGacha
         AssetBundle accessoryColorBundle;
         AssetBundle donorHairBundle;
         AssetBundle idleMotionBundle;
+        // Route A Canonical runtime assets
+        GameObject canonicalHolder;
+        GachaCanonicalAsset canonicalBody;
+        GachaCanonicalColorSet canonicalBodyColors;
+        GachaCanonicalAsset canonicalFace;
+        GachaCanonicalAsset canonicalAccessory;
+        GachaCanonicalColorSet canonicalAccessoryColors;
+        GachaOptionalTransformDoc canonicalOptionalTransform;
+        GachaCanonicalAsset canonicalDonorHair;
+        Texture2D canonicalHairMainTex;
+        Texture2D canonicalHairShadowTex;
+        Texture2D canonicalFaceMainTex;
+        Texture2D canonicalFaceShadowTex;
+        // Shared hair-swap runtime overrides
         byte[] hairFitDeltaBytes;
         Texture2D donorHairPosXMainTex;
         Texture2D donorHairPosXShadowTex;
 
         readonly List<Material> runtimeClonedMaterials = new List<Material>();
+
+        public GachaCostumeLoader(GachaResources resources = null)
+        {
+            defaultResources = resources;
+        }
 
         public string LastError { get; private set; }
         public GachaHairSwapRuntime ActiveHairRuntime { get; private set; }
@@ -92,7 +168,17 @@ namespace SekaiGacha
 
         public bool IsLoadedFor(GachaCostumeSpec spec)
         {
-            if (spec == null || !spec.IsValid || loadedBundleKey != spec.BundleCacheKey || bodyBundle == null || faceBundle == null)
+            if (spec == null || !spec.IsValid || loadedBundleKey != spec.BundleCacheKey || loadedIsCanonical != spec.IsCanonical)
+                return false;
+            if (spec.IsCanonical)
+            {
+                if (canonicalBody == null || canonicalBody.TemplateRoot == null || canonicalFace == null || canonicalFace.TemplateRoot == null)
+                    return false;
+                if (spec.HasDonorHair && (canonicalDonorHair == null || canonicalDonorHair.TemplateRoot == null))
+                    return false;
+                return true;
+            }
+            if (bodyBundle == null || faceBundle == null)
                 return false;
             if (spec.HasDonorHair && donorHairBundle == null)
                 return false;
@@ -109,6 +195,7 @@ namespace SekaiGacha
         public void UnloadBundles()
         {
             loadedBundleKey = null;
+            loadedIsCanonical = false;
             UnloadSingle(ref bodyBundle);
             UnloadSingle(ref bodyColorBundle);
             UnloadSingle(ref faceBundle);
@@ -116,9 +203,43 @@ namespace SekaiGacha
             UnloadSingle(ref accessoryColorBundle);
             UnloadSingle(ref donorHairBundle);
             UnloadSingle(ref idleMotionBundle);
+            DisposeCanonical(ref canonicalBody);
+            DisposeColorSet(ref canonicalBodyColors);
+            DisposeCanonical(ref canonicalFace);
+            DisposeCanonical(ref canonicalAccessory);
+            DisposeColorSet(ref canonicalAccessoryColors);
+            canonicalOptionalTransform = null;
+            DisposeCanonical(ref canonicalDonorHair);
+            DestroyTexture(ref canonicalHairMainTex);
+            DestroyTexture(ref canonicalHairShadowTex);
+            DestroyTexture(ref canonicalFaceMainTex);
+            DestroyTexture(ref canonicalFaceShadowTex);
+            if (canonicalHolder != null)
+            {
+                UnityEngine.Object.Destroy(canonicalHolder);
+                canonicalHolder = null;
+            }
             hairFitDeltaBytes = null;
             DestroyTexture(ref donorHairPosXMainTex);
             DestroyTexture(ref donorHairPosXShadowTex);
+        }
+
+        static void DisposeCanonical(ref GachaCanonicalAsset asset)
+        {
+            if (asset != null)
+            {
+                asset.Dispose();
+                asset = null;
+            }
+        }
+
+        static void DisposeColorSet(ref GachaCanonicalColorSet set)
+        {
+            if (set != null)
+            {
+                set.Dispose();
+                set = null;
+            }
         }
 
         static void DestroyTexture(ref Texture2D tex)
@@ -154,7 +275,7 @@ namespace SekaiGacha
             }
         }
 
-        public IEnumerator EnsureLoaded(GachaCostumeSpec spec)
+        public IEnumerator EnsureLoaded(GachaCostumeSpec spec, GachaResources resources = null)
         {
             LastError = null;
             if (spec == null || !spec.IsValid)
@@ -168,6 +289,11 @@ namespace SekaiGacha
             }
 
             UnloadBundles();
+            if (spec.IsCanonical)
+            {
+                yield return EnsureLoadedCanonical(spec, resources ?? defaultResources);
+                yield break;
+            }
             Debug.Log("GACHA_COSTUME_LOAD_START char=" + spec.CharacterId + " unit=" + spec.Unit);
 
             AssetBundle loadedBody = null, loadedBodyColor = null, loadedFace = null, loadedAcc = null, loadedAccColor = null, loadedDonorHair = null, loadedIdleMotion = null;
@@ -229,7 +355,113 @@ namespace SekaiGacha
             donorHairPosXMainTex = loadedPosXMain;
             donorHairPosXShadowTex = loadedPosXShadow;
             loadedBundleKey = spec.BundleCacheKey;
+            loadedIsCanonical = false;
             Debug.Log("GACHA_COSTUME_LOAD_OK char=" + spec.CharacterId + " acc=" + (accessoryBundle != null) + " donorHair=" + (donorHairBundle != null) + " idleMotion=" + (idleMotionBundle != null));
+        }
+
+        IEnumerator EnsureLoadedCanonical(GachaCostumeSpec spec, GachaResources resources)
+        {
+            Debug.Log("GACHA_CANONICAL_LOAD_START char=" + spec.CharacterId + " unit=" + spec.Unit);
+
+            var holder = new GameObject("__CanonicalTemplates__");
+            holder.SetActive(false);
+
+            GachaCanonicalAsset loadedBody = null, loadedFace = null, loadedAcc = null, loadedDonor = null;
+            GachaCanonicalColorSet loadedBodyColors = null, loadedAccColors = null;
+            GachaOptionalTransformDoc loadedOptTransform = null;
+            string partErr = null;
+
+            yield return GachaCanonicalGlbLoader.LoadPart(spec.CanonicalBody, "body", holder.transform, resources, a => loadedBody = a, e => partErr = e);
+            if (loadedBody == null)
+            {
+                LastError = partErr ?? "canonical body 加载失败";
+                CleanupCanonicalTemp(holder, loadedBody, loadedFace, loadedAcc, loadedDonor, loadedBodyColors, loadedAccColors);
+                yield break;
+            }
+
+            if (spec.BodyColorUrls != null && spec.BodyColorUrls.Any)
+            {
+                yield return GachaCanonicalGlbLoader.LoadColorUrls(spec.BodyColorUrls, "bodyColor", c => loadedBodyColors = c);
+            }
+
+            yield return GachaCanonicalGlbLoader.LoadPart(spec.CanonicalFace, "face", holder.transform, resources, a => loadedFace = a, e => partErr = e);
+            if (loadedFace == null)
+            {
+                LastError = partErr ?? "canonical face 加载失败";
+                CleanupCanonicalTemp(holder, loadedBody, loadedFace, loadedAcc, loadedDonor, loadedBodyColors, loadedAccColors);
+                yield break;
+            }
+
+            if (spec.CanonicalAccessory != null && spec.CanonicalAccessory.IsValid)
+            {
+                yield return GachaCanonicalGlbLoader.LoadPart(spec.CanonicalAccessory, "accessory", holder.transform, resources, a => loadedAcc = a, e => Debug.LogWarning("GACHA_CANONICAL_ACC_WARN " + e));
+                if (loadedAcc != null && spec.AccessoryColorUrls != null && spec.AccessoryColorUrls.Any)
+                {
+                    yield return GachaCanonicalGlbLoader.LoadColorUrls(spec.AccessoryColorUrls, "accColor", c => loadedAccColors = c);
+                }
+                if (loadedAcc != null && !string.IsNullOrEmpty(spec.OptionalTransformUrl))
+                {
+                    yield return GachaCanonicalGlbLoader.LoadOptionalTransform(spec.OptionalTransformUrl, doc => loadedOptTransform = doc);
+                }
+            }
+
+            byte[] loadedFitDelta = null;
+            Texture2D loadedHairMain = null, loadedHairShadow = null, loadedPosXMain = null, loadedPosXShadow = null, loadedFaceMain = null, loadedFaceShadow = null;
+
+            if (spec.HasDonorHair)
+            {
+                yield return GachaCanonicalGlbLoader.LoadPart(spec.CanonicalDonorHair, "donorHair", holder.transform, resources, a => loadedDonor = a, e => partErr = e);
+                if (loadedDonor == null)
+                {
+                    LastError = partErr ?? "canonical donorHair 加载失败";
+                    CleanupCanonicalTemp(holder, loadedBody, loadedFace, loadedAcc, loadedDonor, loadedBodyColors, loadedAccColors);
+                    yield break;
+                }
+                loadedFitDelta = GachaCanonicalGlbLoader.DecodeBase64Bytes(spec.FitDeltaBase64);
+                loadedHairMain = GachaCanonicalGlbLoader.DecodeDataUrlTexture(spec.HairMainDataUrl, "canonicalHairMain", linear: false);
+                loadedHairShadow = GachaCanonicalGlbLoader.DecodeDataUrlTexture(spec.HairShadowDataUrl, "canonicalHairShadow", linear: false);
+                loadedPosXMain = GachaCanonicalGlbLoader.DecodeDataUrlTexture(spec.HairPosXMainDataUrl, "canonicalHairPosXMain", linear: false);
+                loadedPosXShadow = GachaCanonicalGlbLoader.DecodeDataUrlTexture(spec.HairPosXShadowDataUrl, "canonicalHairPosXShadow", linear: false);
+                loadedFaceMain = GachaCanonicalGlbLoader.DecodeDataUrlTexture(spec.FaceMainDataUrl, "canonicalFaceMain", linear: false);
+                loadedFaceShadow = GachaCanonicalGlbLoader.DecodeDataUrlTexture(spec.FaceShadowDataUrl, "canonicalFaceShadow", linear: false);
+            }
+
+            canonicalHolder = holder;
+            canonicalBody = loadedBody;
+            canonicalBodyColors = loadedBodyColors;
+            canonicalFace = loadedFace;
+            canonicalAccessory = loadedAcc;
+            canonicalAccessoryColors = loadedAccColors;
+            canonicalOptionalTransform = loadedOptTransform;
+            canonicalDonorHair = loadedDonor;
+            hairFitDeltaBytes = loadedFitDelta;
+            canonicalHairMainTex = loadedHairMain;
+            canonicalHairShadowTex = loadedHairShadow;
+            donorHairPosXMainTex = loadedPosXMain;
+            donorHairPosXShadowTex = loadedPosXShadow;
+            canonicalFaceMainTex = loadedFaceMain;
+            canonicalFaceShadowTex = loadedFaceShadow;
+            loadedBundleKey = spec.BundleCacheKey;
+            loadedIsCanonical = true;
+            Debug.Log("GACHA_CANONICAL_LOAD_OK char=" + spec.CharacterId + " acc=" + (canonicalAccessory != null) + " donorHair=" + (canonicalDonorHair != null) + " optTransform=" + (canonicalOptionalTransform != null));
+        }
+
+        static void CleanupCanonicalTemp(
+            GameObject holder,
+            GachaCanonicalAsset body,
+            GachaCanonicalAsset face,
+            GachaCanonicalAsset acc,
+            GachaCanonicalAsset donor,
+            GachaCanonicalColorSet bodyColors,
+            GachaCanonicalColorSet accColors)
+        {
+            body?.Dispose();
+            face?.Dispose();
+            acc?.Dispose();
+            donor?.Dispose();
+            bodyColors?.Dispose();
+            accColors?.Dispose();
+            if (holder != null) UnityEngine.Object.Destroy(holder);
         }
 
         IEnumerator DownloadBytes(string url, string label, Action<byte[]> onLoaded)
@@ -363,8 +595,12 @@ namespace SekaiGacha
             var oldBody = oldBodyTransform.gameObject;
             var oldAnimator = oldBody.GetComponent<Animator>();
 
-            var bodyPrefab = LoadPrefab(bodyBundle, new[] { "body" }, skipNames: new[] { "sit_body", "guitar_body" });
-            var facePrefab = LoadPrefab(faceBundle, new[] { "face" }, skipNames: null);
+            var bodyPrefab = spec.IsCanonical
+                ? canonicalBody?.TemplateRoot
+                : LoadPrefab(bodyBundle, new[] { "body" }, skipNames: new[] { "sit_body", "guitar_body" });
+            var facePrefab = spec.IsCanonical
+                ? canonicalFace?.TemplateRoot
+                : LoadPrefab(faceBundle, new[] { "face" }, skipNames: null);
             if (!bodyPrefab || !facePrefab)
             {
                 Debug.LogError("GACHA_COSTUME_MISSING_PREFAB body=" + (bodyPrefab != null) + " face=" + (facePrefab != null));
@@ -390,19 +626,46 @@ namespace SekaiGacha
                 CloneAndRebindMaterials(newBody, resources, clonedMap);
                 CloneAndRebindMaterials(tempFace, resources, clonedMap);
 
+                if (spec.IsCanonical && (canonicalFaceMainTex != null || canonicalFaceShadowTex != null))
+                {
+                    GachaCanonicalGlbLoader.ApplyTextureOverrides(
+                        tempFace,
+                        "Face",
+                        m =>
+                        {
+                            string ln = (m.name ?? "").ToLowerInvariant();
+                            return ln == "mtl_chr_00" || (!ln.Contains("eye") && !ln.Contains("ehl") && !ln.Contains("eyebrow") && !ln.Contains("eyelash") && !ln.Contains("hair"));
+                        },
+                        canonicalFaceMainTex,
+                        canonicalFaceShadowTex);
+                }
+
                 var bodyRenderer = FindPrimaryBodyRenderer(newBody);
                 SkinnedMeshRenderer[] faceRenderers;
                 SkinnedMeshRenderer faceMain;
 
-                if (spec.HasDonorHair && donorHairBundle != null)
+                bool hasDonorTemplate = spec.HasDonorHair && (spec.IsCanonical ? (canonicalDonorHair != null && canonicalDonorHair.TemplateRoot != null) : donorHairBundle != null);
+                if (hasDonorTemplate)
                 {
-                    var donorFacePrefab = LoadPrefab(donorHairBundle, new[] { "face" }, skipNames: null);
+                    var donorFacePrefab = spec.IsCanonical
+                        ? canonicalDonorHair.TemplateRoot
+                        : LoadPrefab(donorHairBundle, new[] { "face" }, skipNames: null);
                     if (donorFacePrefab == null)
-                        throw new InvalidOperationException("来源发型 bundle 缺少 face prefab");
+                        throw new InvalidOperationException("来源发型缺少 face prefab");
 
                     tempDonorFace = UnityEngine.Object.Instantiate(donorFacePrefab, characterContainer, false);
                     tempDonorFace.name = "__temp_donor_face__";
                     CloneAndRebindMaterials(tempDonorFace, resources, clonedMap);
+
+                    if (spec.IsCanonical && (canonicalHairMainTex != null || canonicalHairShadowTex != null))
+                    {
+                        GachaCanonicalGlbLoader.ApplyTextureOverrides(
+                            tempDonorFace,
+                            "Hair",
+                            null,
+                            canonicalHairMainTex,
+                            canonicalHairShadowTex);
+                    }
 
                     faceRenderers = GachaHairSwapper.GraftDonorHair(
                         tempFace,
@@ -430,7 +693,12 @@ namespace SekaiGacha
                 }
 
                 // 身体染色贴图
-                if (bodyColorBundle != null)
+                if (spec.IsCanonical)
+                {
+                    if (canonicalBodyColors != null)
+                        GachaCanonicalGlbLoader.ApplyColorSet(canonicalBodyColors, new[] { (Renderer)bodyRenderer });
+                }
+                else if (bodyColorBundle != null)
                 {
                     ApplyColorBundle(bodyColorBundle, new[] { (Renderer)bodyRenderer }, "tex_body_C", "tex_body_S", "tex_body_H");
                 }
@@ -445,42 +713,54 @@ namespace SekaiGacha
                 ConstraintSetup(newBody, spec.HeightMeters);
 
                 // 可选 head_optional 头饰
-                if (accessoryBundle != null)
+                GameObject accPrefab = spec.IsCanonical
+                    ? canonicalAccessory?.TemplateRoot
+                    : (accessoryBundle != null ? LoadPrefab(accessoryBundle, new[] { "optional" }, skipNames: null) : null);
+                if (accPrefab != null)
                 {
-                    var accPrefab = LoadPrefab(accessoryBundle, new[] { "optional" }, skipNames: null);
-                    if (accPrefab != null)
+                    string part = string.IsNullOrEmpty(spec.AccessoryPart) ? "Head" : spec.AccessoryPart;
+                    Transform attachBone = FindDeep(bodyRenderer.rootBone, part) ?? FindDeep(bodyRenderer.rootBone, "Head");
+                    if (attachBone != null)
                     {
-                        string part = string.IsNullOrEmpty(spec.AccessoryPart) ? "Head" : spec.AccessoryPart;
-                        Transform attachBone = FindDeep(bodyRenderer.rootBone, part) ?? FindDeep(bodyRenderer.rootBone, "Head");
-                        if (attachBone != null)
+                        var accObj = UnityEngine.Object.Instantiate(accPrefab, attachBone, false);
+                        CloneAndRebindMaterials(accObj, resources, clonedMap);
+
+                        string effectiveFaceId = (spec.HasDonorHair && !string.IsNullOrEmpty(spec.DonorFaceId))
+                            ? spec.DonorFaceId
+                            : spec.FaceId;
+
+                        var accCtrl = accObj.GetComponentInChildren<CharacterAccessoryTransformController>(true);
+                        if (accCtrl != null)
                         {
-                            var accObj = UnityEngine.Object.Instantiate(accPrefab, attachBone, false);
-                            CloneAndRebindMaterials(accObj, resources, clonedMap);
+                            accCtrl.ApplyCharacterAccessoryTransformData(effectiveFaceId);
+                        }
+                        else if (spec.IsCanonical && canonicalOptionalTransform != null && canonicalOptionalTransform.ApplyTo(accObj, effectiveFaceId))
+                        {
+                            // 已按 costume-optional-transform 文档精确落位
+                        }
+                        else
+                        {
+                            accObj.transform.localPosition = Vector3.zero;
+                            accObj.transform.localEulerAngles = Vector3.zero;
+                        }
 
-                            var accCtrl = accObj.GetComponentInChildren<CharacterAccessoryTransformController>(true);
-                            if (accCtrl != null)
-                            {
-                                string effectiveFaceId = (spec.HasDonorHair && !string.IsNullOrEmpty(spec.DonorFaceId))
-                                    ? spec.DonorFaceId
-                                    : spec.FaceId;
-                                accCtrl.ApplyCharacterAccessoryTransformData(effectiveFaceId);
-                            }
-                            else
-                            {
-                                accObj.transform.localPosition = Vector3.zero;
-                                accObj.transform.localEulerAngles = Vector3.zero;
-                            }
+                        if (ActiveHairRuntime != null)
+                        {
+                            ActiveHairRuntime.RegisterOptionalAccessory(accObj.transform, attachBone.name);
+                        }
 
-                            if (ActiveHairRuntime != null)
-                            {
-                                ActiveHairRuntime.RegisterOptionalAccessory(accObj.transform, attachBone.name);
-                            }
-
-                            if (accessoryColorBundle != null)
+                        if (spec.IsCanonical)
+                        {
+                            if (canonicalAccessoryColors != null)
                             {
                                 var accRenderers = accObj.GetComponentsInChildren<Renderer>(true);
-                                ApplyColorBundle(accessoryColorBundle, accRenderers, "tex_acc_C", "tex_acc_S", "tex_acc_H");
+                                GachaCanonicalGlbLoader.ApplyColorSet(canonicalAccessoryColors, accRenderers);
                             }
+                        }
+                        else if (accessoryColorBundle != null)
+                        {
+                            var accRenderers = accObj.GetComponentsInChildren<Renderer>(true);
+                            ApplyColorBundle(accessoryColorBundle, accRenderers, "tex_acc_C", "tex_acc_S", "tex_acc_H");
                         }
                     }
                 }
@@ -620,17 +900,20 @@ namespace SekaiGacha
                 return;
             }
 
-            int oldQueue = mat.renderQueue;
-            string[] oldKeywords = mat.shaderKeywords;
-            mat.shader = target;
-            if (oldKeywords != null)
+            if (mat.shader != target)
             {
-                for (int i = 0; i < oldKeywords.Length; i++)
+                int oldQueue = mat.renderQueue;
+                string[] oldKeywords = mat.shaderKeywords;
+                mat.shader = target;
+                if (oldKeywords != null)
                 {
-                    if (!string.IsNullOrEmpty(oldKeywords[i])) mat.EnableKeyword(oldKeywords[i]);
+                    for (int i = 0; i < oldKeywords.Length; i++)
+                    {
+                        if (!string.IsNullOrEmpty(oldKeywords[i])) mat.EnableKeyword(oldKeywords[i]);
+                    }
                 }
+                if (oldQueue >= 0) mat.renderQueue = oldQueue;
             }
-            if (oldQueue >= 0) mat.renderQueue = oldQueue;
         }
 
         static void ApplyColorBundle(AssetBundle colorBundle, Renderer[] renderers, string cName, string sName, string hName)

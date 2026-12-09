@@ -129,7 +129,7 @@ namespace SekaiGacha
             gameObject.AddComponent<GachaEmbed>();
             Assets = new GachaResources();
             Bucket = new GachaAssetBucket(this);
-            costumeLoader = new GachaCostumeLoader();
+            costumeLoader = new GachaCostumeLoader(Assets);
             Debug.Log("GACHA_CLIENT " + GachaAssetBucket.UserAgent);
             StartCoroutine(Guard(Initialize()));
         }
