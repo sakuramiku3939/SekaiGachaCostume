@@ -19,18 +19,20 @@
     // 嵌入协议（v1）。宿主用 <iframe allow="autoplay; fullscreen"> 嵌入本页，消息都是 { type: "sekai-gacha:*", ... } 对象。
     //
     // 宿主 → 本页（只接受直接父窗口发来的消息；未就绪前收到的 play 会在就绪后执行）：
-    //   { type: "sekai-gacha:play", cards: [{ id: "res001_no004", rarity: "rarity_4" }, ...], region?: "cn", assetSource?: "main" }
+    //   { type: "sekai-gacha:play", cards: [{ id: "res001_no004", rarity: "rarity_4" }, ...], region?: "cn", assetSource?: "main", result?: {...} }
     //       1 至 10 张卡，按顺序揭卡。rarity 取主数据 cardRarityType（rarity_2 / rarity_3 / rarity_4 / rarity_birthday），
     //       决定开场预告和揭卡演出；只给资源名字符串（如 "res001_no004"）时不知道稀有度，按 ★4 演出。
     //       可选 prefix、phrase 取主数据 prefix（卡名）和 gachaPhrase（招募台词），按纯文本显示，各至多 64 字；
     //       ★2 只显示卡名。可选 region 为这些文字所属的服务器（jp / en / tw / cn / kr，缺省 jp）：
     //       tw、cn、kr 改用中文、韩文字体（台服客户端的做法），第一次用到时另行下载约 2 MB。
     //       可选 assetSource 指定资源线路（"main" 优先 storage.pjsk.moe 备用 storage.exmeaning.com；"backup" 顺序相反；缺省 "main"）
-    //   { type: "sekai-gacha:config", assetSource: "main" | "backup" } 仅更新资源线路，不触发演出
+    //   { type: "sekai-gacha:config", assetSource?: "main" | "backup", result?: {...} } 不触发演出，缺省线路不变，已显示的结算页立即更新。
+    //       play 和 config 的 result 均为 { sealCount?: 10, paidCrystals?: 0, freeCrystals?: 2640, respinCost?: 3000 }。
+    //       各项须为非负整数，缺省或 null 保留原值；总水晶为有偿加无偿，左下获得贴纸固定为 10。
     //   { type: "sekai-gacha:skip" }                                 与原版跳过相同：跳过开场和可跳的卡，停在下一张 ★4、生日卡或新获得的 ★3；
     //                                                                此后一直处于跳过模式，没有剩下的卡时结束。画面右上角有原版的跳过按钮
     //                                                                （tap / intro / reveal 期间一直显示），宿主不必再放；宿主的控件别盖住画面右上角
-    //   { type: "sekai-gacha:finish" }                               立即结束（宿主关闭页面时用）
+    //   { type: "sekai-gacha:finish" }                               直接结束或关闭结算画面（宿主关闭页面时用）
     //   { type: "sekai-gacha:mute", muted: true }                    静音或恢复
     //
     // 本页 → 宿主（不含敏感内容，targetOrigin 为 "*"）：
@@ -39,8 +41,13 @@
     //     phase: booting | ready | loading（下载卡面和语音）| tap（开场停在循环段，画面显示 TAP TO START，等用户点击画面）
     //            | intro（开场）| reveal（揭卡，card 为当前卡）| complete | error
     //     与原版相同，点击画面推进演出：tap 时开始，intro 时直接进入揭卡，reveal 时先跳到该卡的末尾展示段、再点进入下一张；
-    //     按 Esc 与点跳过按钮相同
+    //     按 Esc 与点跳过按钮相同。正常播完或跳过后停在结算页（complete），可再次 play。
+    //   { type: "sekai-gacha:action", v: 1, action }                 结算按钮：respin | ok | back | exchange | crystal | menu，嵌入时由宿主处理。
     //   { type: "sekai-gacha:error", v: 1, code, message }           单条指令被拒绝：busy | invalid_cards | invalid_message
+    //
+    // 独立打开：?seal=10&paid=0&free=2640&cost=3000，也可用上面的完整字段名。
+    // 控制台：window.SekaiGachaSetResult({ paidCrystals: 600, freeCrystals: 2040 })，只更新指定项。
+    // 独立模式点击「もう1度引く」会随机演示下一次十连，不扣除水晶。
     //
     // 浏览器只在用户与页面交互后允许播放声音；宿主需在 iframe 上委托 autoplay，或让用户先点击 iframe。
     (function () {
@@ -324,6 +331,30 @@
           if (embedded) window.parent.postMessage(message, "*");
         }
       };
+      // 与宿主消息共用队列，Unity 加载前的配置也不会丢失。
+      var resultAliases = { sealCount: "seal", paidCrystals: "paid", freeCrystals: "free", respinCost: "cost" };
+      window.SekaiGachaSetResult = function (options) {
+        if (!options || typeof options !== "object" || Array.isArray(options)) throw new TypeError("result 必须是对象");
+        var result = {};
+        Object.keys(resultAliases).forEach(function (name) {
+          var value = options[name] != null ? options[name] : options[resultAliases[name]];
+          if (value == null) return;
+          if (!Number.isSafeInteger(value) || value < 0) throw new RangeError(name + " 必须是非负安全整数");
+          result[name] = value;
+        });
+        if (Object.keys(result).length) window.SekaiGachaHost.inbox.push(JSON.stringify({ type: PREFIX + "config", result: result }));
+      };
+      var query = new URLSearchParams(window.location.search);
+      var initialResult = {};
+      Object.keys(resultAliases).forEach(function (name) {
+        var values = [query.get(name), query.get(resultAliases[name])];
+        for (var i = 0; i < values.length; i++) {
+          if (!/^\d+$/.test(values[i]) || !Number.isSafeInteger(Number(values[i]))) continue;
+          initialResult[name] = Number(values[i]);
+          break;
+        }
+      });
+      window.SekaiGachaSetResult(initialResult);
       if (embedded) {
         var lastCriWarnAt = 0;
         var suppressedCriWarns = 0;

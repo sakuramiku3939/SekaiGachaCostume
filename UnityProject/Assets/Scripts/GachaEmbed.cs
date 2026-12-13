@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -28,10 +29,23 @@ namespace SekaiGacha
         GachaCard[] pending;
         string pendingRegion;
         string pendingAssetSource;
+        ResultOptions pendingResult;
         JObject pendingStudio;
         string reported;
 
-        void Awake() { app = GetComponent<GachaApp>(); }
+        void Awake()
+        {
+            app = GetComponent<GachaApp>();
+            app.ResultAction += OnResultAction;
+        }
+        void OnDestroy()
+        {
+            if (app) app.ResultAction -= OnResultAction;
+        }
+        void OnResultAction(string action)
+        {
+            if (Embedded) SekaiGachaPost(new JObject { ["type"] = Prefix + "action", ["v"] = 1, ["action"] = action }.ToString(Formatting.None));
+        }
 
         void Update()
         {
@@ -43,11 +57,13 @@ namespace SekaiGacha
                 var cards = pending;
                 var region = pendingRegion;
                 var assetSource = pendingAssetSource;
+                var result = pendingResult;
                 pending = null;
                 pendingRegion = null;
                 pendingAssetSource = null;
+                pendingResult = null;
                 pendingStudio = null;
-                Play(cards, region, assetSource);
+                Play(cards, region, assetSource, result);
             }
             else if (pendingStudio != null && app.CanPlay)
             {
@@ -69,14 +85,21 @@ namespace SekaiGacha
                     if (!TryReadCards(message["cards"], out var cards, out string problem)) { Reject("invalid_cards", problem); break; }
                     if (!TryReadRegion(message["region"], out string region)) { Reject("invalid_message", "region 无效"); break; }
                     if (!TryReadAssetSource(message["assetSource"], out string assetSource)) { Reject("invalid_message", "assetSource 无效"); break; }
+                    if (!TryReadResult(message["result"], out var result)) { Reject("invalid_message", "result 无效"); break; }
                     if (message["costume"] != null && message["costume"].Type != JTokenType.Null)
                     {
                         if (!TryReadCostume(message["costume"], out var inlineCostume, out string cErr)) { Reject("invalid_costume", cErr); break; }
                         ApplyCostume(inlineCostume);
                     }
                     // 引擎还在启动时先记下，就绪后再播。
-                    if (!app.Ready && app.Phase != "失败") { pending = cards; pendingRegion = region; pendingAssetSource = assetSource; }
-                    else Play(cards, region, assetSource);
+                    if (!app.Ready && app.Phase != "失败")
+                    {
+                        pending = cards;
+                        pendingRegion = region;
+                        pendingAssetSource = assetSource;
+                        pendingResult = result;
+                    }
+                    else Play(cards, region, assetSource, result);
                     break;
                 case Prefix + "costume":
                     if (!TryReadCostume(message, out var costumeSpec, out string costumeErr)) { Reject("invalid_costume", costumeErr); break; }
@@ -84,12 +107,24 @@ namespace SekaiGacha
                     break;
                 case Prefix + "config":
                     if (!TryReadAssetSource(message["assetSource"], out string configAssetSource)) { Reject("invalid_message", "assetSource 无效"); break; }
-                    app.Bucket.AssetSource = configAssetSource;
+                    if (!TryReadResult(message["result"], out var configResult)) { Reject("invalid_message", "result 无效"); break; }
+                    if (message["assetSource"]?.Type == JTokenType.String)
+                    {
+                        app.Bucket.AssetSource = configAssetSource;
+                        if (pending != null) pendingAssetSource = configAssetSource;
+                    }
+                    if (configResult != null)
+                    {
+                        configResult.Apply(app);
+                        pendingResult?.OverrideWith(configResult);
+                    }
                     break;
                 case Prefix + "skip":
                     app.Skip();
                     break;
                 case Prefix + "finish":
+                    pending = null;
+                    pendingResult = null;
                     app.Finish();
                     break;
                 case Prefix + "mute":
@@ -164,6 +199,42 @@ namespace SekaiGacha
             if (token.Type != JTokenType.String) return false;
             assetSource = (string)token;
             return GachaAssetBucket.IsValidAssetSource(assetSource);
+        }
+
+        // 只暂存明确给出的数字，未指定项以真正开始播放时的值为准。
+        sealed class ResultOptions
+        {
+            public long? SealCount, PaidCrystals, FreeCrystals, RespinCost;
+            public void Apply(GachaApp app) => app.SetResultDisplay(SealCount, PaidCrystals, FreeCrystals, RespinCost);
+            public void OverrideWith(ResultOptions newer)
+            {
+                SealCount = newer.SealCount ?? SealCount;
+                PaidCrystals = newer.PaidCrystals ?? PaidCrystals;
+                FreeCrystals = newer.FreeCrystals ?? FreeCrystals;
+                RespinCost = newer.RespinCost ?? RespinCost;
+            }
+        }
+        static bool TryReadResult(JToken token, out ResultOptions result)
+        {
+            result = null;
+            if (token == null || token.Type == JTokenType.Null) return true;
+            if (!(token is JObject values)) return false;
+            result = new ResultOptions();
+            foreach (var field in values.Properties())
+            {
+                if (field.Value.Type == JTokenType.Null) continue;
+                // 超出 Int64 的 JSON 整数也是 Integer，不能直接强转。
+                if (field.Value.Type != JTokenType.Integer || !long.TryParse(field.Value.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long value) || value < 0) return false;
+                switch (field.Name)
+                {
+                    case "sealCount": result.SealCount = value; break;
+                    case "paidCrystals": result.PaidCrystals = value; break;
+                    case "freeCrystals": result.FreeCrystals = value; break;
+                    case "respinCost": result.RespinCost = value; break;
+                    default: return false;
+                }
+            }
+            return true;
         }
 
         // 缺省或 null 视为空；否则须是不超长、不含控制字符的字符串。
@@ -463,10 +534,11 @@ namespace SekaiGacha
             else app.SetCostume(spec);
         }
 
-        void Play(GachaCard[] cards, string region, string assetSource)
+        void Play(GachaCard[] cards, string region, string assetSource, ResultOptions result)
         {
             if (!app.CanPlay) { Reject("busy", "演出正在进行"); return; }
             app.Bucket.AssetSource = assetSource ?? GachaAssetBucket.AssetSourceMain;
+            result?.Apply(app);
             try { app.PlayCards(cards, region); }
             catch (ArgumentException error) { Reject("invalid_cards", error.Message.Split('\n')[0].Trim()); }
         }

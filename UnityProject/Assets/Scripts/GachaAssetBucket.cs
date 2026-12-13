@@ -41,6 +41,7 @@ namespace SekaiGacha
         public sealed class Card
         {
             public Texture2D Art;
+            public Texture2D Thumbnail;
             // ★2 和没有获得语音的少数 ★3/★4 为 null。
             public AudioClip Voice;
             // 只有特训后卡面（初始即特训）的卡，原版改用 afterTraining 演出。
@@ -48,6 +49,7 @@ namespace SekaiGacha
             public void Release()
             {
                 if (Art) UnityEngine.Object.Destroy(Art);
+                if (Thumbnail) UnityEngine.Object.Destroy(Thumbnail);
                 if (Voice) UnityEngine.Object.Destroy(Voice);
             }
         }
@@ -88,40 +90,34 @@ namespace SekaiGacha
                 {
                     long status = 0;
                     string message = null;
+                    void Failed(long code, string error) { status = code; message = error; }
                     // ★2 的演出用 member_gacha 立绘；初始即特训的卡只有特训后卡面。
-                    // WebGL 端走浏览器原生 WebP 解码（体积远小于 PNG）并配合 Cache Storage 缓存；编辑器/桌面沿用 PNG。
-#if UNITY_WEBGL && !UNITY_EDITOR
                     string[] arts = rarity == GachaRarity.Rarity2
-                        ? new[] { "character/member_gacha/" + Id + "/normal.webp" }
-                        : new[] { "character/member/" + Id + "/card_normal.webp", "character/member/" + Id + "/card_after_training.webp" };
+                        ? new[] { "character/member_gacha/" + Id + "/normal" }
+                        : new[] { "character/member/" + Id + "/card_normal", "character/member/" + Id + "/card_after_training" };
                     for (int i = 0; i < arts.Length; i++)
                     {
-                        yield return FetchWebImage(arts[i], hosts,
-                            texture => Result.Art = texture,
-                            (code, error) => { status = code; message = error; });
+                        yield return FetchImage(arts[i], texture => Result.Art = texture, Failed);
                         Result.AfterTrainingOnly = i == 1;
                         if (Result.Art || status != 404) break;
                     }
-#else
-                    string[] arts = rarity == GachaRarity.Rarity2
-                        ? new[] { "character/member_gacha/" + Id + "/normal.png" }
-                        : new[] { "character/member/" + Id + "/card_normal.png", "character/member/" + Id + "/card_after_training.png" };
-                    for (int i = 0; i < arts.Length; i++)
-                    {
-                        yield return Fetch(arts[i], hosts,
-                            url => UnityWebRequestTexture.GetTexture(url, true),
-                            request => Result.Art = DownloadHandlerTexture.GetContent(request),
-                            (code, error) => { status = code; message = error; });
-                        Result.AfterTrainingOnly = i == 1;
-                        if (Result.Art || status != 404) break;
-                    }
-#endif
                     if (!Result.Art)
                     {
                         Error = "卡面下载失败 " + Id + " HTTP " + status + ": " + message;
                         yield break;
                     }
                     Result.Art.wrapMode = TextureWrapMode.Clamp;
+                    // 结算优先用与演出一致的横版卡面。仅在 404 时换另一版，缺图则由结算页裁切演出卡面。
+                    string small = "character/member_small/" + Id + "/";
+                    bool trained = Result.AfterTrainingOnly;
+                    for (int i = 0; i < 2; i++)
+                    {
+                        yield return FetchImage(small + (trained ? "card_after_training" : "card_normal"), texture => Result.Thumbnail = texture, Failed);
+                        if (Result.Thumbnail || status != 404) break;
+                        trained = !trained;
+                    }
+                    if (Result.Thumbnail) Result.Thumbnail.wrapMode = TextureWrapMode.Clamp;
+                    else Debug.LogWarning("GACHA_THUMBNAIL_DOWNLOAD_FAILED " + Id + " HTTP " + status + ": " + message);
                     // 原版 ★2 不播获得语音。
                     if (rarity == GachaRarity.Rarity2)
                     {
@@ -135,6 +131,17 @@ namespace SekaiGacha
                     Error = null;
                 }
                 finally { Done = true; }
+            }
+
+            // 演出和结算共用资源线路。WebGL 用浏览器解码并缓存 WebP；编辑器和桌面用 PNG。
+            IEnumerator FetchImage(string path, Action<Texture2D> success, Action<long, string> fail)
+            {
+#if UNITY_WEBGL && !UNITY_EDITOR
+                return FetchWebImage(path + ".webp", hosts, success, fail);
+#else
+                return Fetch(path + ".png", hosts, url => UnityWebRequestTexture.GetTexture(url, true),
+                    request => success(DownloadHandlerTexture.GetContent(request)), fail);
+#endif
             }
         }
 

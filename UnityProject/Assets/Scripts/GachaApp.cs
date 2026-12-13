@@ -35,6 +35,26 @@ namespace SekaiGacha
         public float MaximumFrameMs { get; private set; }
         public int SlowFrames { get; private set; }
         public event Action PlaybackCompleted;
+        [SerializeField, Min(0)] long resultSealCount = GachaResultConfig.DefaultSealCount;
+        [SerializeField, Min(0)] long resultPaidCrystals = GachaResultConfig.DefaultPaidCrystals;
+        [SerializeField, Min(0)] long resultFreeCrystals = GachaResultConfig.DefaultFreeCrystals;
+        [SerializeField, Min(0)] long resultRespinCost = GachaResultConfig.DefaultRespinCost;
+        public long ResultSealCount => resultSealCount;
+        public long ResultPaidCrystals => resultPaidCrystals;
+        public long ResultFreeCrystals => resultFreeCrystals;
+        public long ResultRespinCost => resultRespinCost;
+        public GachaResultConfig ResultConfig => new GachaResultConfig(resultSealCount, resultPaidCrystals, resultFreeCrystals, resultRespinCost).Sanitized();
+        public bool ResultShown => resultScreen && resultScreen.IsShown;
+        public event Action<string> ResultAction;
+        GachaResultScreen resultScreen;
+        GachaCard[] demoCatalog;
+        Func<bool> checkInterval;
+        Action playDecideSe;
+#if UNITY_EDITOR
+        // Inspector 改值时只标记，等主线程更新布局。
+        bool resultDirty;
+        void OnValidate() => resultDirty = true;
+#endif
         TMP_FontAsset tmpFont;
         // 原版 ScreenLayerGachaAnimation.LoadedMaterial：卡名用 Gacha，招募台词用 Gacha2。
         Material unitNameMaterial, phraseMaterial;
@@ -135,7 +155,7 @@ namespace SekaiGacha
         }
         IEnumerator Initialize()
         {
-            var catalog = JObject.Parse(Resources.Load<TextAsset>("CardCatalog").text)["cards"]
+            demoCatalog = JObject.Parse(Resources.Load<TextAsset>("CardCatalog").text)["cards"]
                 .Select(c => new GachaCard((string)c["id"], (GachaRarity)(int)c["rarity"], (string)c["prefix"] ?? "", (string)c["phrase"] ?? "")).ToArray();
             yield return Assets.Initialize();
             unitNameMaterial = TextMaterial("FOT-RodinNTLGPro-EB SDF_Base Gacha", tmpFont);
@@ -144,18 +164,18 @@ namespace SekaiGacha
             Audio.Load(Assets, "gacha/sound/se/se_gacha");
             Audio.LoadSheet("MenuCommon_Built_in");
             Audio.LoadSheet("BGM_GACHA_SCENE_3RD_ANV");
-            if (!GachaEmbed.Embedded) yield return LoadCards(catalog);
+            if (!GachaEmbed.Embedded) yield return LoadCards(demoCatalog);
             SnapshotMainTimeline();
             CreateStage();
             // 预先走一遍揭卡的文字和材质设置，再按原版 Exit 收起。
             // 嵌入模式下此时尚未收到宿主的 assetSource，不提前下载远程演示卡牌，改用占位纹理预热并立即释放。
             if (GachaEmbed.Embedded)
             {
-                WarmupReveal(catalog[0]);
+                WarmupReveal(demoCatalog[0]);
             }
             else
             {
-                SetupReveal(catalog[0]);
+                SetupReveal(demoCatalog[0]);
                 ExitReveal();
             }
             // 装载结束后跨过当前帧，避免初始化耗时进入演出的首帧时钟。
@@ -165,7 +185,26 @@ namespace SekaiGacha
             Ready = true;
             Debug.Log("GACHA_READY");
             // 嵌入网页时等宿主指定卡牌，否则自动播放演示十连。
-            if (!GachaEmbed.Embedded) PlayCards(Enumerable.Range(0, 10).Select(_ => catalog[UnityEngine.Random.Range(0, catalog.Length)]).ToArray());
+            if (!GachaEmbed.Embedded) PlayDemo();
+        }
+        void PlayDemo() => PlayCards(Enumerable.Range(0, 10).Select(_ => demoCatalog[UnityEngine.Random.Range(0, demoCatalog.Length)]).ToArray());
+        void OnResultButtonClicked(string action)
+        {
+            ResultAction?.Invoke(action);
+            if (!GachaEmbed.Embedded && action == "respin" && CanPlay && demoCatalog != null && demoCatalog.Length > 0) PlayDemo();
+        }
+        // 未传的项保留当前值，整组通过校验后再更新，避免只改了一半。
+        public void SetResultDisplay(long? sealCount = null, long? paidCrystals = null, long? freeCrystals = null, long? respinCost = null)
+        {
+            if (sealCount < 0) throw new ArgumentOutOfRangeException(nameof(sealCount));
+            if (paidCrystals < 0) throw new ArgumentOutOfRangeException(nameof(paidCrystals));
+            if (freeCrystals < 0) throw new ArgumentOutOfRangeException(nameof(freeCrystals));
+            if (respinCost < 0) throw new ArgumentOutOfRangeException(nameof(respinCost));
+            resultSealCount = sealCount ?? resultSealCount;
+            resultPaidCrystals = paidCrystals ?? resultPaidCrystals;
+            resultFreeCrystals = freeCrystals ?? resultFreeCrystals;
+            resultRespinCost = respinCost ?? resultRespinCost;
+            if (ResultShown) resultScreen.RefreshDisplay(ResultConfig);
         }
         static GameObject InstantiateForSetup(GameObject prefab)
         {
@@ -283,6 +322,7 @@ namespace SekaiGacha
             bool? playIntro = null)
         {
             if (!CanPlay) return;
+            resultScreen?.Hide();
             Error = null;
             StartCoroutine(Guard(EnterStudioCoroutine(cameraPreset, paused, turntable, showEffects, forceReload, mode, backdrop, playIntro)));
         }
@@ -734,6 +774,7 @@ namespace SekaiGacha
         }
         IEnumerator Play()
         {
+            resultScreen.Hide();
             DrawCount = CurrentResults.Length;
             RevealedCount = 0;
             Phase = "加载";
@@ -775,7 +816,7 @@ namespace SekaiGacha
             skipPressed = false;
             if (triggerSkip || finishRequested) main.transform.Find("Timeline").GetComponent<PlayableDirector>().Stop();
             main.SetActive(false);
-            // 停在画面上的卡：正常结束（播完或点击进入下一张）的最后一张。
+            // 最后一张演出的卡是否正常结束（播完或点击进入下一张）。
             bool holding = false;
             for (int i = 0; i < currentCards.Length && !finishRequested; i++)
             {
@@ -802,26 +843,19 @@ namespace SekaiGacha
                 skipPressed = false;
             }
             RevealedCount = DrawCount;
-            if (holding)
-            {
-                // 原版最后一张 Exit 后进入结算画面；这里没有结算画面，停在原版点击跳转使用的末尾展示段。
-                CurrentDirector.time = Math.Max(0, CurrentDirector.duration - CardEndWaitSeconds);
-                CurrentDirector.Evaluate();
-                CurrentDirector.Pause();
-            }
-            else
-            {
-                // 跳过或宿主结束：与原版一样不再显示卡（原版接着进入结算画面），画面收起。
-                ExitReveal();
-                fallbackCamera.enabled = true;
-                Debug.Log("GACHA_SKIPPED");
-            }
-            // 原版跳过后各状态 Exit 时卸载语音；这里结束时停掉。
-            if (triggerSkip || finishRequested) Audio.Stop();
-            // 原版最后一张 NextState 后离开本画面进入结算画面（OnExited 改放结算画面的 BGM）；这里没有结算画面，
-            // 收起画面上的按钮并停掉抽卡 BGM。
+            ExitReveal();
+            SetCameras(main, false);
             ShowStage(false);
             Audio.StopBgm();
+            if (triggerSkip || finishRequested) Audio.Stop();
+            fallbackCamera.enabled = true;
+            if (!holding) Debug.Log("GACHA_SKIPPED");
+            if (finishRequested) resultScreen.Hide();
+            else
+            {
+                resultScreen.Show(currentCards, cardMedia, ResultConfig);
+                Debug.Log("GACHA_RESULT count=" + DrawCount);
+            }
             Phase = "完成";
             busy = false;
             Debug.Log("GACHA_COMPLETE count=" + DrawCount + " voices=" + Audio.VoiceCount + " peak=" + Audio.VoicePeak + " maximumFrameMs=" + MaximumFrameMs + " framesOver100ms=" + SlowFrames);
@@ -829,6 +863,13 @@ namespace SekaiGacha
         }
         void Update()
         {
+#if UNITY_EDITOR
+            if (resultDirty)
+            {
+                resultDirty = false;
+                if (ResultShown) resultScreen.RefreshDisplay(ResultConfig);
+            }
+#endif
             HandleInput();
             if (Phase != "3D演出" && Phase != "揭卡") return;
             float ms = Time.unscaledDeltaTime * 1000;
@@ -853,6 +894,7 @@ namespace SekaiGacha
                     Error = error.ToString();
                     studioActive = false;
                     studioCamera?.Deactivate();
+                    resultScreen?.Hide();
                     ShowStage(false);
                     Audio?.StopBgm();
                     Phase = "失败";
@@ -1209,7 +1251,12 @@ namespace SekaiGacha
         {
             if (studioActive) return;
             Vector2 point = Input.mousePosition;
-            if (Input.GetMouseButtonDown(0) && stageShown)
+            if (!stageShown)
+            {
+                if (ResultShown) resultScreen.HandleInput(point, Input.GetMouseButtonDown(0), Input.GetMouseButtonUp(0), checkInterval, playDecideSe);
+                return;
+            }
+            if (Input.GetMouseButtonDown(0))
             {
                 pressTarget = skipButton.Contains(point) ? PressTarget.Skip : PressTarget.Screen;
                 if (pressTarget == PressTarget.Skip) skipButton.Press();
@@ -1224,15 +1271,15 @@ namespace SekaiGacha
                 var target = pressTarget;
                 pressTarget = PressTarget.None;
                 if (target == PressTarget.Skip) skipButton.Release();
-                if (stageShown && !IntervalBlocked())
+                if (!IntervalBlocked())
                 {
-                    Audio.PlaySe("SE_DECIDE1");
+                    playDecideSe();
                     if (target == PressTarget.Skip) Skip();
                     else clickRequested = true;
                 }
             }
             // 原版 ScreenLayerGachaAnimation.Update：按 Esc 直接调 OnClickSkipButton。
-            if (stageShown && Input.GetKeyDown(KeyCode.Escape)) Skip();
+            if (Input.GetKeyDown(KeyCode.Escape)) Skip();
         }
         // 原版 InputManager.CheckAndResetIntervalTime（IntervalUseType.Use）：距上次点击不足 0.2 秒则忽略。
         bool IntervalBlocked()
@@ -1284,6 +1331,10 @@ namespace SekaiGacha
             image.raycastTarget = false;
             tapToStart.AddComponent<GachaTapToStartTween>();
             tapToStart.SetActive(false);
+            resultScreen = GachaResultScreen.Create(tmpFont);
+            resultScreen.ButtonClicked += OnResultButtonClicked;
+            checkInterval = IntervalBlocked;
+            playDecideSe = () => Audio.PlaySe("SE_DECIDE1");
         }
         // 播放中（含下载卡牌时）请求跳过，演出在下一帧停到结束画面。
         // 原版 OnClickSkipButton：PlaySEOneShot("SE_DECIDE1")，隐藏 TapToStart，triggerSkip，StopSEAll，NextState。
@@ -1298,11 +1349,12 @@ namespace SekaiGacha
             skipPressed = true;
             Debug.Log("GACHA_SKIP");
         }
-        // 宿主专用：立即结束，停在最后一张卡的末尾展示段（或退出 360° 动态检视）。
+        // 宿主专用：立即结束演出、收起结算画面或退出 360° 动态检视。
         public void Finish()
         {
             if (studioActive) { ExitStudioPreview(returnToIdle: true); return; }
             if (busy) finishRequested = true;
+            else if (ResultShown) resultScreen.Hide();
         }
         // 原版 GachaDisplayState.IsEnableSkip。
         static bool IsEnableSkip(GachaCard card) => !(GachaCard.IsTopRarity(card.Rarity) || (card.Rarity == GachaRarity.Rarity3 && NewCard));
@@ -1314,6 +1366,11 @@ namespace SekaiGacha
 
         void OnDestroy()
         {
+            if (resultScreen)
+            {
+                resultScreen.ButtonClicked -= OnResultButtonClicked;
+                Destroy(resultScreen.gameObject);
+            }
             if (main) foreach (var director in main.GetComponentsInChildren<PlayableDirector>(true)) director.Stop();
             foreach (var effect in effects) if (effect) foreach (var director in effect.GetComponentsInChildren<PlayableDirector>(true)) director.Stop();
             if (main) Destroy(main);

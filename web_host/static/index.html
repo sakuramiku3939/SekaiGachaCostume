@@ -47,10 +47,25 @@
       display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px;
     }
     label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
-    select, input[type="text"] {
+    select, input[type="text"], input[type="number"] {
       width: 100%; background: #0f141e; color: var(--text);
       border: 1px solid var(--border); border-radius: 7px; padding: 7px 9px; font-size: 13px;
     }
+    .result-config-box {
+      display: flex; flex-direction: column; gap: 7px;
+      padding: 8px 9px; border-radius: 9px;
+      background: #101520; border: 1px solid var(--border);
+    }
+    .result-config-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      font-size: 11.5px; color: var(--muted); font-weight: 600;
+    }
+    .result-config-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 7px;
+    }
+    .result-config-grid label { font-size: 11px; gap: 3px; }
+    .result-config-grid input[type="number"] { padding: 5px 8px; font-size: 12.5px; }
+    .result-config-hint { font-size: 10.5px; color: var(--muted); line-height: 1.4; }
     .row { display: flex; gap: 8px; align-items: center; }
     .row > * { flex: 1; }
     button {
@@ -650,6 +665,27 @@
           </div>
           <div class="mini-slot-grid" id="customGachaMiniGrid"></div>
         </div>
+        <div class="result-config-box">
+          <div class="result-config-head">
+            <span>结算画面数值自定义</span>
+            <span class="pill ok" id="resTotalCrystalBadge">总水晶 2640</span>
+          </div>
+          <div class="result-config-grid">
+            <label>顶部贴纸数
+              <input id="resSealCount" type="number" min="0" step="1" value="10" />
+            </label>
+            <label>再抽消耗水晶
+              <input id="resRespinCost" type="number" min="0" step="100" value="3000" />
+            </label>
+            <label>有偿水晶
+              <input id="resPaidCrystals" type="number" min="0" step="100" value="0" />
+            </label>
+            <label>无偿水晶
+              <input id="resFreeCrystals" type="number" min="0" step="100" value="2640" />
+            </label>
+          </div>
+          <div class="result-config-hint">右上总水晶 = 有偿 + 无偿；左下获得贴纸固定 10；修改即时同步到结算画面。</div>
+        </div>
         <div class="row">
           <button class="secondary" id="skipBtn">跳过</button>
           <button class="secondary" id="muteBtn">静音</button>
@@ -1020,6 +1056,7 @@
         $("phaseBadge").textContent = ph;
         if (ph === "ready") {
           state.playerReady = true;
+          postToPlayer({ type: "sekai-gacha:config", result: readResultConfigFromUi() });
           if (!state.submitting) setActionStatus("播放器已就绪，可点「换装间待机展示」「抽卡祈祷检视」或「开始抽卡演出」。", "ok");
         } else if (ph === "studio") {
           state.playerReady = true;
@@ -1036,13 +1073,22 @@
         } else if (ph === "intro") {
           setActionStatus("正在播放 3D 抽卡演出…", "ok");
         } else if (ph === "complete") {
-          if (!state.submitting) setActionStatus("本轮演出已完成，可随时切换服装再次播放。", "ok");
+          if (!state.submitting) setActionStatus("本轮演出已完成并进入结算画面，可实时修改贴纸/水晶数值或点击「もう1度引く」再抽一次。", "ok");
         } else if (ph === "error") {
           setActionStatus(`播放器出错：${ev.data.error || "未知错误"}`, "err");
         }
         updateStudioHud();
         for (const fn of [...state.phaseWaiters]) fn(ph);
         log(`播放器状态: ${ph} (${ev.data.revealed || 0}/${ev.data.total || 0})${ev.data.error ? " err=" + ev.data.error : ""}`);
+      } else if (ev.data.type === "sekai-gacha:action") {
+        const act = ev.data.action || "";
+        log(`结算界面按钮点击: ${act}`);
+        if (act === "respin") {
+          triggerPlay();
+        } else if (act === "ok" || act === "back") {
+          postToPlayer({ type: "sekai-gacha:finish" });
+          setActionStatus("已关闭结算画面，可随时重新开始演出或进入 3D 检视。", "ok");
+        }
       } else if (ev.data.type === "sekai-gacha:error") {
         setActionStatus(`播放器拒绝 [${ev.data.code}]: ${ev.data.message}`, "err");
         log(`播放器错误 [${ev.data.code}]: ${ev.data.message}`);
@@ -2293,6 +2339,49 @@
       return list;
     }
 
+    const RESULT_CONFIG_STORAGE_KEY = "sekai_gacha_result_cfg_v1";
+    const RESULT_CONFIG_DEFAULTS = { sealCount: 10, paidCrystals: 0, freeCrystals: 2640, respinCost: 3000 };
+
+    function parseNonNegInt(raw, fallback) {
+      const s = String(raw ?? "").trim();
+      if (!/^\d+$/.test(s)) return fallback;
+      const n = Number(s);
+      return Number.isSafeInteger(n) && n >= 0 ? n : fallback;
+    }
+
+    function readResultConfigFromUi() {
+      const cfg = {
+        sealCount: parseNonNegInt($("resSealCount").value, RESULT_CONFIG_DEFAULTS.sealCount),
+        paidCrystals: parseNonNegInt($("resPaidCrystals").value, RESULT_CONFIG_DEFAULTS.paidCrystals),
+        freeCrystals: parseNonNegInt($("resFreeCrystals").value, RESULT_CONFIG_DEFAULTS.freeCrystals),
+        respinCost: parseNonNegInt($("resRespinCost").value, RESULT_CONFIG_DEFAULTS.respinCost),
+      };
+      const total = cfg.paidCrystals + cfg.freeCrystals;
+      $("resTotalCrystalBadge").textContent = `总水晶 ${total}`;
+      return cfg;
+    }
+
+    function loadResultConfigState() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(RESULT_CONFIG_STORAGE_KEY) || "null");
+        if (saved && typeof saved === "object") {
+          $("resSealCount").value = String(parseNonNegInt(saved.sealCount, RESULT_CONFIG_DEFAULTS.sealCount));
+          $("resPaidCrystals").value = String(parseNonNegInt(saved.paidCrystals, RESULT_CONFIG_DEFAULTS.paidCrystals));
+          $("resFreeCrystals").value = String(parseNonNegInt(saved.freeCrystals, RESULT_CONFIG_DEFAULTS.freeCrystals));
+          $("resRespinCost").value = String(parseNonNegInt(saved.respinCost, RESULT_CONFIG_DEFAULTS.respinCost));
+        }
+      } catch {}
+      readResultConfigFromUi();
+    }
+
+    function pushLiveResultConfig() {
+      const result = readResultConfigFromUi();
+      try { localStorage.setItem(RESULT_CONFIG_STORAGE_KEY, JSON.stringify(result)); } catch {}
+      if (state.playerReady) {
+        postToPlayer({ type: "sekai-gacha:config", result });
+      }
+    }
+
     async function triggerPlay() {
       if (state.submitting) return;
       setBusyButtons(true, "⏳ 下载转包中…");
@@ -2320,10 +2409,12 @@
 
         postToPlayer(costumePayload);
         const cards = pickDemoCards($("drawPreset").value);
+        const result = readResultConfigFromUi();
         postToPlayer({
           type: "sekai-gacha:play",
           cards,
           region: $("regionSelect").value,
+          result,
         });
         log(`已触发抽卡演出 (${cards.length} 张卡)`);
         if (state.playerReady) {
@@ -2843,6 +2934,18 @@
       if (ev.target === $("gachaModal")) closeGachaModal();
     });
 
+    for (const id of ["resSealCount", "resPaidCrystals", "resFreeCrystals", "resRespinCost"]) {
+      $(id).addEventListener("input", pushLiveResultConfig);
+      $(id).addEventListener("change", () => {
+        const cfg = readResultConfigFromUi();
+        $("resSealCount").value = String(cfg.sealCount);
+        $("resPaidCrystals").value = String(cfg.paidCrystals);
+        $("resFreeCrystals").value = String(cfg.freeCrystals);
+        $("resRespinCost").value = String(cfg.respinCost);
+        pushLiveResultConfig();
+      });
+    }
+    loadResultConfigState();
     $("playBtn").addEventListener("click", triggerPlay);
     $("idleStudioBtn").addEventListener("click", () => triggerStudioPreview({ mode: "idle", playIntro: true }));
     $("studioBtn").addEventListener("click", () => triggerStudioPreview({ mode: "gacha_loop" }));
