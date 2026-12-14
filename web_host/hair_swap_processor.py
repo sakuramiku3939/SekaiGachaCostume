@@ -34,7 +34,7 @@ except ImportError:  # pragma: no cover
 from bundle_converter import CONVERTER_VERSION, OfficialAssetManager
 from costume_catalog import CostumeCatalog, body_group_for_figure
 
-PROCESSOR_VERSION = f"hairswap-v3-{CONVERTER_VERSION}"
+PROCESSOR_VERSION = f"hairswap-v4-{CONVERTER_VERSION}"
 SHFD_MAGIC = 0x44464853  # ASCII "SHFD" little-endian
 SKULL_CENTER = np.array([0.0, 0.084, 0.002], dtype=np.float64)
 
@@ -393,8 +393,8 @@ def _sample_spherical_grid(
     return r_pt, r_surf, v_sum, unit_dir
 
 
-def _extract_skin_open_border(face_mesh: ExtractedMesh) -> np.ndarray:
-    """提取 Face 皮肤子网格的开放边界顶点（仅属于单个三角形的边），用于耳上/鬓角发际线无缝贴合。"""
+def _skin_border(face_mesh: ExtractedMesh) -> tuple[np.ndarray, np.ndarray]:
+    """保留开放边的端点以及连接关系，供顶点匹配和线段投影共用。"""
     edge_counts: Counter[tuple[int, int]] = Counter()
     for sm in face_mesh.submeshes:
         if sm.material_kind != "face":
@@ -405,12 +405,139 @@ def _extract_skin_open_border(face_mesh: ExtractedMesh) -> np.ndarray:
             edge_counts[(a0, a1) if a0 < a1 else (a1, a0)] += 1
             edge_counts[(a1, a2) if a1 < a2 else (a2, a1)] += 1
             edge_counts[(a2, a0) if a2 < a0 else (a0, a2)] += 1
-    bverts = sorted({v for (u, v2), c in edge_counts.items() if c == 1 for v in (u, v2)})
-    if not bverts:
-        return np.zeros((0, 3), dtype=np.float64)
-    pts = face_mesh.positions_unity[bverts].astype(np.float64)
+    edges = np.asarray(sorted(e for e, count in edge_counts.items() if count == 1), dtype=np.intp).reshape(-1, 2)
+    pts = face_mesh.positions_unity[np.unique(edges)].astype(np.float64)
     _, uidx = np.unique(np.round(pts, 5), axis=0, return_index=True)
-    return pts[uidx]
+    return pts[uidx], face_mesh.positions_unity[edges].astype(np.float64)
+
+
+def _nearest_border(points: np.ndarray, edges: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """到开放边线段的最近点和距离（米）；仅用于少量耳际控制点。"""
+    start = edges[:, 0]
+    vec = edges[:, 1] - start
+    length_sq = np.maximum((vec * vec).sum(axis=1), 1e-12)
+    t = ((points[:, None, :] - start) * vec).sum(axis=2) / length_sq
+    projected = start + np.clip(t, 0.0, 1.0)[:, :, None] * vec
+    dist_sq = ((projected - points[:, None, :]) ** 2).sum(axis=2)
+    idx = np.arange(len(points)), dist_sq.argmin(axis=1)
+    return projected[idx], np.sqrt(dist_sq[idx])
+
+
+@dataclass
+class _EarFit:
+    indices: np.ndarray
+    positions: np.ndarray
+    gap_mm: float | None = None
+    alternative: np.ndarray | None = None
+    alternative_gap_mm: float | None = None
+
+
+def _fit_ear_seam(
+    hair_raw: np.ndarray, pts: np.ndarray, hw: np.ndarray,
+    face_a_mesh: ExtractedMesh, face_b_mesh: ExtractedMesh,
+    m_a: dict[str, float], m_b: dict[str, float],
+) -> _EarFit:
+    ba, edges_a = _skin_border(face_a_mesh)
+    bb, edges_b = _skin_border(face_b_mesh)
+    y_cap_a = m_a["browY"] + 0.008
+    y_cap_b = m_b["browY"] + 0.012
+    ba_side = ba[(np.abs(ba[:, 0]) >= 0.024) & (ba[:, 1] >= m_a["yMin"] + 0.015) & (ba[:, 1] <= y_cap_a) & (ba[:, 2] <= 0.028)]
+    bb_side = bb[(np.abs(bb[:, 0]) >= 0.024) & (bb[:, 1] >= m_b["yMin"] + 0.015) & (bb[:, 1] <= y_cap_b) & (bb[:, 2] <= 0.032)]
+    if len(ba_side) < 6 or len(bb_side) < 6:
+        return _EarFit(np.empty(0, dtype=np.intp), pts)
+
+    y, z = hair_raw[:, 1], hair_raw[:, 2]
+    da_mat = np.linalg.norm(hair_raw[:, None, :] - ba_side[None, :, :], axis=2)
+    min_ia = np.argmin(da_mat, axis=1)
+    min_da = da_mat[np.arange(len(hair_raw)), min_ia]
+    seam_mask = (
+        (min_da < 0.0045)
+        & (hw >= 0.5)
+        & (np.abs(hair_raw[:, 0]) >= 0.024)
+        & (y >= m_a["yMin"] + 0.015)
+        & (y <= y_cap_a)
+        & (z <= 0.026)
+    )
+    seam_indices = np.where(seam_mask)[0]
+    if not len(seam_indices):
+        return _EarFit(seam_indices, pts)
+
+    seam_raw_pts = hair_raw[seam_indices]
+    _, u_sel = np.unique(np.round(seam_raw_pts, 5), axis=0, return_index=True)
+    ctrl_idx = seam_indices[u_sel]
+    ctrl_pts = hair_raw[ctrl_idx]
+    ctrl_da = min_da[ctrl_idx]
+    src_bp = ba_side[min_ia[ctrl_idx]]
+    matched = np.empty_like(src_bp)
+    for k, sp in enumerate(src_bp):
+        same_side = bb_side[np.sign(bb_side[:, 0]) == np.sign(sp[0])]
+        if len(same_side) == 0:
+            same_side = bb_side
+        diff = same_side - sp[None, :]
+        dist2 = diff[:, 0] ** 2 + (diff[:, 1] * 0.85) ** 2 + (diff[:, 2] * 1.25) ** 2
+        matched[k] = same_side[np.argmin(dist2)]
+
+    def warp(target: np.ndarray) -> np.ndarray:
+        # 保留原有发际线咬合量和同侧插值，让两个方案只改变边界对应关系。
+        ctrl_targets = target + (ctrl_pts - src_bp)
+        tuck = 1.0 - _smoothstep(0.0015, 0.0045, ctrl_da)
+        inward = SKULL_CENTER - ctrl_targets
+        inward[:, 1] = 0.0
+        inward /= np.maximum(np.linalg.norm(inward, axis=1, keepdims=True), 1e-6)
+        ctrl_targets += inward * (0.0010 * tuck[:, None])
+        ctrl_targets[:, 1] -= 0.0007 * tuck
+        ctrl_corr = ctrl_targets - pts[ctrl_idx]
+        cmag = np.linalg.norm(ctrl_corr, axis=1, keepdims=True)
+        ctrl_corr = np.where(cmag > 0.011, ctrl_corr * (0.011 / np.maximum(cmag, 1e-6)), ctrl_corr)
+
+        # 左右侧独立做 Shepard IDW 插值（严格满足凸包保界，零振荡过冲）
+        eps = 0.0020
+        total_corr = np.zeros_like(pts)
+        for side_sign in (-1.0, 1.0):
+            s_ctrl = np.where(np.sign(ctrl_pts[:, 0]) == side_sign)[0]
+            s_hair = np.where(np.sign(hair_raw[:, 0]) == side_sign)[0]
+            if len(s_ctrl) == 0 or len(s_hair) == 0:
+                continue
+            c_p = ctrl_pts[s_ctrl]
+            c_y = ctrl_corr[s_ctrl]
+            D_hc = np.linalg.norm(hair_raw[s_hair][:, None, :] - c_p[None, :, :], axis=2)
+            W = 1.0 / (np.power(D_hc, 2.5) + eps ** 2.5)
+            eval_corr = (W @ c_y) / np.maximum(W.sum(axis=1, keepdims=True), 1e-12)
+
+            d_min = D_hc.min(axis=1)
+            falloff = np.exp(-0.5 * (np.maximum(0.0, d_min - 0.002) / 0.022) ** 2)
+            side_gate = _smoothstep(0.020, 0.032, np.abs(hair_raw[s_hair, 0]))
+            eff = falloff * np.clip(hw[s_hair], 0.0, 1.0) * side_gate
+            total_corr[s_hair] = eval_corr * eff[:, None]
+        return pts + total_corr
+
+    result = _EarFit(seam_indices, warp(matched))
+    # 只检查原本焊在皮肤边上的点，排除发束设计上就有的间隙。
+    _, native_dist = _nearest_border(seam_raw_pts, edges_a)
+    welded = seam_indices[native_dist < 0.0001]
+    if not len(welded):
+        return result
+
+    def gap_mm(candidate: np.ndarray) -> float:
+        return float(_nearest_border(candidate[welded], edges_b)[1].max()) * 1000.0
+
+    result.gap_mm = gap_mm(result.positions)
+    if result.gap_mm <= 3.0:
+        return result
+
+    projected, edge_dist = _nearest_border(src_bp, edges_b)
+    vertex_dist = np.linalg.norm(matched - src_bp, axis=1)
+    replace = (
+        (ctrl_da < 0.0001) & (vertex_dist > 0.0045)
+        & (edge_dist + 0.001 < vertex_dist) & (src_bp[:, 0] * projected[:, 0] > 0)
+    )
+    if np.any(replace):
+        candidate = warp(np.where(replace[:, None], projected, matched))
+        new_gap = gap_mm(candidate)
+        if new_gap <= result.gap_mm - 0.5:
+            result.alternative = candidate
+            result.alternative_gap_mm = new_gap
+    return result
 
 
 def _measure_head_clipping_mm(
@@ -511,78 +638,10 @@ def compute_hair_fit_delta(
     shift_delta = np.where(both_valid, delta_r * delta_transfer_weight * prox_weight * skull_follow * rear_fade, 0.0)
     pts = pts + udir * shift_delta[:, None]
 
-    # 3.5) 耳根 / 耳上 / 太阳穴开放边界发际线缝合（凸包保界 Shepard IDW，彻底消除耳上透底缝隙）
-    ba = _extract_skin_open_border(face_a_mesh)
-    bb = _extract_skin_open_border(face_b_mesh)
-    y_cap_a = m_a["browY"] + 0.008
-    y_cap_b = m_b["browY"] + 0.012
-    ba_side = ba[(np.abs(ba[:, 0]) >= 0.024) & (ba[:, 1] >= m_a["yMin"] + 0.015) & (ba[:, 1] <= y_cap_a) & (ba[:, 2] <= 0.028)]
-    bb_side = bb[(np.abs(bb[:, 0]) >= 0.024) & (bb[:, 1] >= m_b["yMin"] + 0.015) & (bb[:, 1] <= y_cap_b) & (bb[:, 2] <= 0.032)]
-
-    seam_indices = np.array([], dtype=np.int32)
-    if len(ba_side) >= 6 and len(bb_side) >= 6:
-        da_mat = np.linalg.norm(hair_raw[:, None, :] - ba_side[None, :, :], axis=2)
-        min_ia = np.argmin(da_mat, axis=1)
-        min_da = da_mat[np.arange(len(hair_raw)), min_ia]
-        seam_mask = (
-            (min_da < 0.0045)
-            & (hw >= 0.5)
-            & (np.abs(hair_raw[:, 0]) >= 0.024)
-            & (y >= m_a["yMin"] + 0.015)
-            & (y <= y_cap_a)
-            & (z <= 0.026)
-        )
-        seam_indices = np.where(seam_mask)[0]
-        if len(seam_indices) > 0:
-            seam_raw_pts = hair_raw[seam_indices]
-            _, u_sel = np.unique(np.round(seam_raw_pts, 5), axis=0, return_index=True)
-            ctrl_idx = seam_indices[u_sel]
-            ctrl_pts = hair_raw[ctrl_idx]
-            ctrl_da = min_da[ctrl_idx]
-            src_bp = ba_side[min_ia[ctrl_idx]]
-
-            ctrl_targets = np.zeros_like(ctrl_pts)
-            for k, (cp, sp, d_orig) in enumerate(zip(ctrl_pts, src_bp, ctrl_da)):
-                same_side = bb_side[np.sign(bb_side[:, 0]) == np.sign(sp[0])]
-                if len(same_side) == 0:
-                    same_side = bb_side
-                diff = same_side - sp[None, :]
-                dist2 = diff[:, 0] ** 2 + (diff[:, 1] * 0.85) ** 2 + (diff[:, 2] * 1.25) ** 2
-                tb = same_side[np.argmin(dist2)]
-                tpos = tb + (cp - sp)
-                # 原本焊死在皮肤边缘的发际线顶点微收 1.0mm 向内、0.7mm 向下咬合进脸壳边缘，封死侧面透光三角缝
-                tuck_w = float(1.0 - _smoothstep(0.0015, 0.0045, np.array([d_orig]))[0])
-                inw = SKULL_CENTER - tpos
-                inw[1] = 0.0
-                inw_n = inw / max(float(np.linalg.norm(inw)), 1e-6)
-                tpos = tpos + inw_n * (0.0010 * tuck_w) + np.array([0.0, -0.0007 * tuck_w, 0.0])
-                ctrl_targets[k] = tpos
-
-            ctrl_corr = ctrl_targets - pts[ctrl_idx]
-            cmag = np.linalg.norm(ctrl_corr, axis=1, keepdims=True)
-            ctrl_corr = np.where(cmag > 0.011, ctrl_corr * (0.011 / np.maximum(cmag, 1e-6)), ctrl_corr)
-
-            # 左右侧独立做 Shepard IDW 插值（严格满足凸包保界，零振荡过冲）
-            eps = 0.0020
-            total_corr = np.zeros_like(pts)
-            for side_sign in (-1.0, 1.0):
-                s_ctrl = np.where(np.sign(ctrl_pts[:, 0]) == side_sign)[0]
-                s_hair = np.where(np.sign(hair_raw[:, 0]) == side_sign)[0]
-                if len(s_ctrl) == 0 or len(s_hair) == 0:
-                    continue
-                c_p = ctrl_pts[s_ctrl]
-                c_y = ctrl_corr[s_ctrl]
-                D_hc = np.linalg.norm(hair_raw[s_hair][:, None, :] - c_p[None, :, :], axis=2)
-                W = 1.0 / (np.power(D_hc, 2.5) + eps ** 2.5)
-                eval_corr = (W @ c_y) / np.maximum(W.sum(axis=1, keepdims=True), 1e-12)
-
-                d_min = D_hc.min(axis=1)
-                falloff = np.exp(-0.5 * (np.maximum(0.0, d_min - 0.002) / 0.022) ** 2)
-                side_gate = _smoothstep(0.020, 0.032, np.abs(hair_raw[s_hair, 0]))
-                eff = falloff * np.clip(hw[s_hair], 0.0, 1.0) * side_gate
-                total_corr[s_hair] = eval_corr * eff[:, None]
-
-            pts = pts + total_corr
+    # 耳际点参与封口，不参与前后两次头颅穿模统计。
+    ear = _fit_ear_seam(hair_raw, pts, hw, face_a_mesh, face_b_mesh, m_a, m_b)
+    clip_before[ear.indices] = 0.0
+    original_depth = np.maximum(-orig_clear_a * 1000.0, 0.0)
 
     # 4) 相对间隙保持的颅骨防穿模推离（严禁把耳根贴合顶点误推成耳上缝隙）
     margin_m = max(0.0, margin_mm) * 0.001
@@ -592,32 +651,44 @@ def compute_hair_fit_delta(
         * orig_pos_gate
         + orig_clear_a * (1.0 - orig_pos_gate)
     )
-    r_pt2, r_b2, cov_b2, udir2 = _sample_spherical_grid(grid_b, valid_b, pts)
-    y_top_limit = max(m_b["yMax"], m_b["browY"] + 0.035) + 0.025
-    in_check = (
-        (cov_b2 > 0.5)
-        & (pts[:, 1] >= m_b["yMin"] + 0.010)
-        & (pts[:, 1] <= y_top_limit)
-        & (pts[:, 2] >= -0.045)
-        & (orig_clear_a > -0.0015)
-    )
-    if len(seam_indices) > 0:
-        seam_flag = np.zeros(len(hair_raw), dtype=bool)
-        seam_flag[seam_indices] = True
-        in_check = in_check & (~seam_flag)
 
-    need_push = np.where(in_check, np.maximum(0.0, (r_b2 + req_clear) - r_pt2), 0.0)
-    need_push = np.minimum(need_push, 0.018) * pushout_weight
-    pts = pts + udir2 * need_push[:, None]
+    def push_out(pts: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        r_pt2, r_b2, cov_b2, udir2 = _sample_spherical_grid(grid_b, valid_b, pts)
+        y_top_limit = max(m_b["yMax"], m_b["browY"] + 0.035) + 0.025
+        in_check = (
+            (cov_b2 > 0.5)
+            & (pts[:, 1] >= m_b["yMin"] + 0.010)
+            & (pts[:, 1] <= y_top_limit)
+            & (pts[:, 2] >= -0.045)
+            & (orig_clear_a > -0.0015)
+        )
+        in_check[ear.indices] = False
 
-    if float(need_push.max()) > 0.0005:
-        r_pt3, r_b3, cov_b3, udir3 = _sample_spherical_grid(grid_b, valid_b, pts)
-        final_fix = np.where(in_check & (cov_b3 > 0.5), np.maximum(0.0, (r_b3 + req_clear * 0.85) - r_pt3), 0.0)
-        pts = pts + udir3 * np.minimum(final_fix, 0.016)[:, None]
+        need_push = np.where(in_check, np.maximum(0.0, (r_b2 + req_clear) - r_pt2), 0.0)
+        need_push = np.minimum(need_push, 0.018) * pushout_weight
+        pts = pts + udir2 * need_push[:, None]
 
-    clip_after = _measure_head_clipping_mm(pts, grid_b, valid_b, m_b, orig_clear_a)
-    if len(seam_indices) > 0:
-        clip_after[seam_indices] = 0.0
+        if float(need_push.max()) > 0.0005:
+            r_pt3, r_b3, cov_b3, udir3 = _sample_spherical_grid(grid_b, valid_b, pts)
+            final_fix = np.where(in_check & (cov_b3 > 0.5), np.maximum(0.0, (r_b3 + req_clear * 0.85) - r_pt3), 0.0)
+            pts = pts + udir3 * np.minimum(final_fix, 0.016)[:, None]
+
+        clip_after = _measure_head_clipping_mm(pts, grid_b, valid_b, m_b, orig_clear_a)
+        clip_after[ear.indices] = 0.0
+        return pts, clip_after
+
+    pts, clip_after = push_out(ear.positions)
+    used_projection = False
+    if ear.alternative is not None:
+        # 两个方案都走完同一套避让，再检查是否会让其他区域产生更多穿模。
+        candidate, candidate_clip = push_out(ear.alternative)
+        if (np.count_nonzero(candidate_clip > 0.25) <= np.count_nonzero(clip_after > 0.25)
+                and np.count_nonzero(candidate_clip - original_depth > 0.25)
+                <= np.count_nonzero(clip_after - original_depth > 0.25)):
+            pts, clip_after = candidate, candidate_clip
+            used_projection = True
+    seam_gap = ear.alternative_gap_mm if used_projection else ear.gap_mm
+    extra_depth = np.maximum(clip_after - original_depth, 0.0)
     delta_unity = (pts - hair_raw).astype(np.float32)
 
     # 打包 SHFD v1 二进制位移场（供 Unity GachaHairSwapper.TryParseFitDelta 读取）
@@ -636,7 +707,11 @@ def compute_hair_fit_delta(
             "clipBeforeCount": int((clip_before > 0.25).sum()),
             "clipAfterMaxMm": round(float(clip_after.max()) if len(clip_after) else 0.0, 2),
             "clipAfterCount": int((clip_after > 0.25).sum()),
-            "earSeamSnapped": int(len(seam_indices)),
+            "clipExtraCount": int((extra_depth > 0.25).sum()),
+            "clipExtraMaxMm": round(float(extra_depth.max(initial=0.0)), 2),
+            "earSeamSnapped": int(len(ear.indices)),
+            "earSeamMaxMm": round(seam_gap, 2) if seam_gap is not None else None,
+            "earSeamProjected": used_projection,
             "vertexCount": int(len(hair_raw)),
         },
     }

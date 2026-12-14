@@ -15,6 +15,9 @@ namespace SekaiGacha
         public float ScaleZ;
         public float OffsetYMm;
         public float OffsetZMm;
+        public float TipProtect;
+        public float BangOffsetYMm;
+        public float BangOffsetZMm;
 
         public static GachaHairTweaks Default => new GachaHairTweaks
         {
@@ -24,6 +27,7 @@ namespace SekaiGacha
             ScaleZ = 1f,
             OffsetYMm = 0f,
             OffsetZMm = 0f,
+            TipProtect = 1f,
         };
     }
 
@@ -60,18 +64,57 @@ namespace SekaiGacha
         Vector3[] fitDeltas;
         Vector3[] workVertices;
         Vector3 skullPivot;
+        Vector2[] regionWeights;
 
         readonly Dictionary<string, AnchorBinding> anchorBindings = new Dictionary<string, AnchorBinding>(StringComparer.Ordinal);
         readonly List<OptionalAccEntry> optionalAccessories = new List<OptionalAccEntry>();
         readonly List<DonorAccMeshEntry> donorAccMeshes = new List<DonorAccMeshEntry>();
 
-        public void Initialize(Mesh mesh, Vector3[] rawVertices, Vector3[] deltas, Vector3 pivot)
+        public void Initialize(Mesh mesh, Vector3[] rawVertices, Vector3[] deltas, Vector3 pivot, Transform[] bones = null)
         {
             clonedMesh = mesh;
             baseVertices = rawVertices;
             fitDeltas = deltas;
             skullPivot = pivot;
             workVertices = rawVertices != null ? new Vector3[rawVertices.Length] : null;
+            if (rawVertices != null && mesh != null) BuildRegionWeights(bones ?? Array.Empty<Transform>());
+        }
+
+        // 在供体 bind pose 中一次性计算区域权重，拖动滑杆时不再读取骨骼或重建数组。
+        void BuildRegionWeights(Transform[] bones)
+        {
+            var weights = clonedMesh.boneWeights;
+            var headBone = new bool[bones.Length];
+            for (int i = 0; i < bones.Length; i++)
+                headBone[i] = bones[i] != null && (bones[i].name == "Head" || bones[i].name == "Neck");
+            bool hasWeights = weights.Length == baseVertices.Length && Array.IndexOf(headBone, true) >= 0;
+            bool IsHead(int index) => (uint)index < (uint)headBone.Length && headBone[index];
+
+            regionWeights = new Vector2[baseVertices.Length];
+            for (int i = 0; i < baseVertices.Length; i++)
+            {
+                float head = 0f;
+                if (hasWeights)
+                {
+                    BoneWeight bw = weights[i];
+                    if (IsHead(bw.boneIndex0)) head += bw.weight0;
+                    if (IsHead(bw.boneIndex1)) head += bw.weight1;
+                    if (IsHead(bw.boneIndex2)) head += bw.weight2;
+                    if (IsHead(bw.boneIndex3)) head += bw.weight3;
+                }
+                regionWeights[i] = RegionWeights(baseVertices[i], head);
+            }
+        }
+
+        static float Ramp(float lo, float hi, float v) => Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(lo, hi, v));
+
+        // x: 发梢保护，y: 刘海。缺少蒙皮数据时按高度衰减，头顶和耳际保持全量调整。
+        internal static Vector2 RegionWeights(Vector3 p, float headWeight)
+        {
+            float tip = 1f - Ramp(-0.10f, Mathf.Lerp(0.045f, -0.025f, headWeight), p.y);
+            float fringe = Ramp(0.022f, 0.052f, p.z) * (1f - Ramp(0.036f, 0.060f, Mathf.Abs(p.x)))
+                * Ramp(0.025f, 0.060f, p.y) * (1f - Ramp(0.110f, 0.145f, p.y));
+            return new Vector2(tip, fringe);
         }
 
         // 在 ModelCombineSetup 挪动 Head 之前，趁 donorFaceRoot 仍在原始 bindpose 坐标系内，
@@ -221,6 +264,9 @@ namespace SekaiGacha
             float sz = Mathf.Clamp(tweaks.ScaleZ <= 0f ? 1f : tweaks.ScaleZ, 0.72f, 1.38f);
             float oy = Mathf.Clamp(tweaks.OffsetYMm, -60f, 60f) * 0.001f;
             float oz = Mathf.Clamp(tweaks.OffsetZMm, -60f, 60f) * 0.001f;
+            float protect = Mathf.Clamp01(tweaks.TipProtect);
+            float bangY = Mathf.Clamp(tweaks.BangOffsetYMm, -10f, 10f) * 0.001f;
+            float bangZ = Mathf.Clamp(tweaks.BangOffsetZMm, -8f, 8f) * 0.001f;
 
             bool hasDeltas = fitDeltas != null && fitDeltas.Length == baseVertices.Length;
             float px = skullPivot.x;
@@ -237,11 +283,13 @@ namespace SekaiGacha
                     p.y += d.y * fitBlend;
                     p.z += d.z * fitBlend;
                 }
-                workVertices[i] = new Vector3(
-                    px + (p.x - px) * sx,
-                    py + (p.y - py) * sy + oy,
-                    pz + (p.z - pz) * sz + oz
-                );
+                // 保护只作用于手动缩放和偏移，不削弱自动拟合，也不改变原始蒙皮权重。
+                Vector2 region = regionWeights[i];
+                float follow = 1f - protect * region.x;
+                p.x += (p.x - px) * (sx - 1f) * follow;
+                p.y += ((p.y - py) * (sy - 1f) + oy) * follow + bangY * region.y;
+                p.z += ((p.z - pz) * (sz - 1f) + oz) * follow + bangZ * region.y;
+                workVertices[i] = p;
             }
 
             clonedMesh.vertices = workVertices;
@@ -588,7 +636,7 @@ namespace SekaiGacha
 
                     donorHairSmr.sharedMesh = cloned;
                     runtime = newBody.GetComponent<GachaHairSwapRuntime>() ?? newBody.AddComponent<GachaHairSwapRuntime>();
-                    runtime.Initialize(cloned, rawVerts, deltas, pivot);
+                    runtime.Initialize(cloned, rawVerts, deltas, pivot, donorHairSmr.bones);
                     runtime.CaptureBoneAnchors(donorHairSmr, donorHead);
                     if (!stripDonorAcc)
                     {

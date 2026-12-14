@@ -463,6 +463,9 @@ namespace SekaiGacha
             t.ScaleZ = ReadFloat(obj["scaleZ"], t.ScaleZ);
             t.OffsetYMm = ReadFloat(obj["offsetYMm"], t.OffsetYMm);
             t.OffsetZMm = ReadFloat(obj["offsetZMm"], t.OffsetZMm);
+            t.TipProtect = ReadFloat(obj["tipProtect"], t.TipProtect);
+            t.BangOffsetYMm = ReadFloat(obj["bangOffsetYMm"], t.BangOffsetYMm);
+            t.BangOffsetZMm = ReadFloat(obj["bangOffsetZMm"], t.BangOffsetZMm);
             return t;
         }
 
@@ -558,7 +561,11 @@ namespace SekaiGacha
             reported = key;
             var state = new JObject { ["type"] = Prefix + "state", ["v"] = 1, ["phase"] = phase, ["revealed"] = app.RevealedCount, ["total"] = app.DrawCount };
             if (phase == "reveal" && app.RevealedCount > 0) state["card"] = app.CurrentResults[app.RevealedCount - 1];
-            if (phase == "ready") state["client"] = GachaAssetBucket.UserAgent;
+            if (phase == "ready")
+            {
+                state["client"] = GachaAssetBucket.UserAgent;
+                state["regionalHairTweaks"] = true;
+            }
             if (phase == "error") state["error"] = app.Error?.Split('\n')[0].Trim();
             SekaiGachaPost(state.ToString(Formatting.None));
         }

@@ -451,8 +451,9 @@
       cursor: pointer; font-size: 11.5px; font-weight: 600; color: #a9bbd6; user-select: none;
     }
     .tweak-grid { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
-    .tweak-row { display: grid; grid-template-columns: 76px 1fr 44px; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
-    .tweak-row input[type="range"] { width: 100%; accent-color: var(--accent); margin: 0; }
+    .tweak-row { display: grid; grid-template-columns: 76px minmax(0, 1fr) 44px; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); }
+    .tweak-row input[type="range"] { min-width: 0; width: 100%; accent-color: var(--accent); margin: 0; }
+    #regionalHairTweaks:not([hidden]) { display: grid; gap: 6px; }
     .tweak-val { text-align: right; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); font-size: 11px; }
     button.studio-btn {
       background: linear-gradient(135deg, #2d7ff9, #39c5bb); color: #06131a; font-weight: 700;
@@ -620,6 +621,11 @@
               <div class="tweak-row"><span>头深 Z</span><input id="twScaleZ" type="range" min="0.85" max="1.20" step="0.01" value="1" /><span class="tweak-val" id="twScaleZVal">1.00</span></div>
               <div class="tweak-row"><span>上下 Y(mm)</span><input id="twOffsetY" type="range" min="-20" max="20" step="0.5" value="0" /><span class="tweak-val" id="twOffsetYVal">0.0</span></div>
               <div class="tweak-row"><span>前后 Z(mm)</span><input id="twOffsetZ" type="range" min="-20" max="20" step="0.5" value="0" /><span class="tweak-val" id="twOffsetZVal">0.0</span></div>
+              <div id="regionalHairTweaks" hidden>
+                <label class="tweak-row"><span>发梢保护</span><input id="twTipProtect" type="range" min="0" max="1" step="0.05" value="1" /><span class="tweak-val" id="twTipProtectVal">100%</span></label>
+                <label class="tweak-row"><span>刘海 Y(mm)</span><input id="twBangY" type="range" min="-10" max="10" step="0.5" value="0" /><span class="tweak-val" id="twBangYVal">0.0</span></label>
+                <label class="tweak-row"><span>刘海 Z(mm)</span><input id="twBangZ" type="range" min="-8" max="8" step="0.5" value="0" /><span class="tweak-val" id="twBangZVal">0.0</span></label>
+              </div>
               <div class="row" style="margin-top:2px;">
                 <button type="button" class="secondary" id="resetTweaksBtn" style="padding:5px 8px;font-size:11.5px;">重置微调</button>
               </div>
@@ -1056,6 +1062,7 @@
         $("phaseBadge").textContent = ph;
         if (ph === "ready") {
           state.playerReady = true;
+          $("regionalHairTweaks").hidden = ev.data.regionalHairTweaks !== true;
           postToPlayer({ type: "sekai-gacha:config", result: readResultConfigFromUi() });
           if (!state.submitting) setActionStatus("播放器已就绪，可点「换装间待机展示」「抽卡祈祷检视」或「开始抽卡演出」。", "ok");
         } else if (ph === "studio") {
@@ -1794,6 +1801,11 @@
         scaleZ: Number($("twScaleZ").value),
         offsetYMm: Number($("twOffsetY").value),
         offsetZMm: Number($("twOffsetZ").value),
+        ...($("regionalHairTweaks").hidden ? {} : {
+          tipProtect: Number($("twTipProtect").value),
+          bangOffsetYMm: Number($("twBangY").value),
+          bangOffsetZMm: Number($("twBangZ").value),
+        }),
       };
     }
 
@@ -1804,6 +1816,15 @@
       $("twScaleZVal").textContent = Number($("twScaleZ").value).toFixed(2);
       $("twOffsetYVal").textContent = Number($("twOffsetY").value).toFixed(1);
       $("twOffsetZVal").textContent = Number($("twOffsetZ").value).toFixed(1);
+      $("twTipProtectVal").textContent = Math.round(Number($("twTipProtect").value) * 100) + "%";
+      $("twBangYVal").textContent = Number($("twBangY").value).toFixed(1);
+      $("twBangZVal").textContent = Number($("twBangZ").value).toFixed(1);
+      const note = $("hsTweakedNote");
+      if (note) {
+        const t = readHairTweaksFromUi();
+        note.hidden = t.fitBlend === 1 && t.scaleX === 1 && t.scaleY === 1 && t.scaleZ === 1 &&
+          !t.offsetYMm && !t.offsetZMm && !t.bangOffsetYMm && !t.bangOffsetZMm;
+      }
     }
 
     function pushLiveHairTweaks() {
@@ -1839,9 +1860,13 @@
           <span class="swatch-dot" style="background:${sw.resultHex || "#888"}" title="成品发色 ${sw.resultHex}"></span>
           <span>${sw.resultHex || ""}</span>
         </div>
-        <div>头颅穿模：<strong>${m.clipBeforeMaxMm ?? 0} → ${m.clipAfterMaxMm ?? 0} mm</strong> · 耳际缝合 ${m.earSeamSnapped ?? 0} 点 · 头宽比 ${m.widthRatio ?? 1}</div>
+        <div>自动拟合 · 最大内嵌 <strong>${m.clipBeforeMaxMm ?? 0} → ${m.clipAfterMaxMm ?? 0} mm</strong> · 头宽比 ${m.widthRatio ?? 1}</div>
+        <div>耳际 ${m.earSeamSnapped ?? 0} 点${m.earSeamMaxMm == null ? "" : ` · 最大边距 ${m.earSeamMaxMm} mm`}${m.earSeamProjected ? " · 边线投影" : ""}</div>
+        ${m.clipExtraCount == null ? "" : `<div>内嵌 &gt; 0.25 mm：原有 ${m.clipAfterCount - m.clipExtraCount} 点 · 新增或加深 ${m.clipExtraCount} 点</div>`}
+        <div id="hsTweakedNote" hidden>已手动微调，以上数据${hs.foreheadMode === "rebake" ? "和额头阴影" : ""}未重算。</div>
       `;
       box.classList.add("show");
+      syncHairTweakLabels();
     }
 
     function updateDonorUnitSelect(preferredUnit = "") {
@@ -2980,16 +3005,12 @@
         openPicker("head");
       }
     });
-    for (const id of ["twFitBlend", "twScaleX", "twScaleY", "twScaleZ", "twOffsetY", "twOffsetZ"]) {
-      $(id).addEventListener("input", pushLiveHairTweaks);
+    const hairTweakSliders = document.querySelectorAll('.tweak-grid input[type="range"]');
+    for (const slider of hairTweakSliders) {
+      slider.addEventListener("input", pushLiveHairTweaks);
     }
     $("resetTweaksBtn").addEventListener("click", () => {
-      $("twFitBlend").value = "1";
-      $("twScaleX").value = "1";
-      $("twScaleY").value = "1";
-      $("twScaleZ").value = "1";
-      $("twOffsetY").value = "0";
-      $("twOffsetZ").value = "0";
+      for (const slider of hairTweakSliders) slider.value = slider.defaultValue;
       pushLiveHairTweaks();
     });
     for (const btn of $("studioCamBar").querySelectorAll("button[data-cam]")) {
@@ -3078,6 +3099,7 @@
     $("reloadPlayerBtn").addEventListener("click", async () => {
       if (state.recorder.active) await stopRecording();
       state.playerReady = false;
+      $("regionalHairTweaks").hidden = true;
       state.phase = "booting";
       setActionStatus("正在重新加载 WebGL 播放器…", "busy");
       $("gachaFrame").src = "/webgl/index.html?t=" + Date.now();
